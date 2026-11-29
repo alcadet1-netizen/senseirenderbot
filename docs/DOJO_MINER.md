@@ -18,7 +18,7 @@
 ## Запуск
 
 `/dojo` в личке открывает Mini App. HTTPS URL — `DOJO_APP_URL` или `RENDER_EXTERNAL_URL/miniapp/dojo`.
-Статика: `src/web/dojo/{index.html,style.css,miner.js,assets/sensei.webp,assets/loading-hero.webp}`, регистрация `setup_dojo(app, container)`.
+Статика: `src/web/dojo/{index.html,style.css,miner.js,assets/sensei.webp,assets/boot-katana-0..5.jpg}`, регистрация `setup_dojo(app, container)`. Стартовый экран заряжает катану: кадры `boot-katana-*` переключаются по прогрессу загрузки (5/25/50/75/90/100%).
 Старые игровые маршруты, Three.js и Canvas-движок удалены.
 
 ## Цикл
