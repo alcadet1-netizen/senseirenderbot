@@ -3530,6 +3530,20 @@ button:focus-visible {
   animation: boot-breathe 16s ease-in-out infinite;
 }
 
+/* Katana charge frames: the blade lights up as the real load progresses
+   (5/25/50/75/90/100% art). Tunable: stage count and crossfade speed. */
+.boot-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 32%;
+  opacity: 0;
+  transition: opacity 0.7s ease;
+}
+.boot-frame.is-on { opacity: 1; }
+
 .boot-scrim {
   position: absolute;
   inset: 0;
@@ -5012,6 +5026,7 @@ button:focus-visible {
   html.motion-reduced .is-win .chest-spark,
   html.motion-reduced .chest-result:not(:empty) { animation: none; }
   html.motion-reduced .chest-reel { transition: none; }
+  html.motion-reduced .boot-frame { transition: none; }
   html.motion-reduced .chest-reel.is-racing { filter: none; }
   html.motion-reduced .chest-reel-wrap { transition: none; }
   html.motion-reduced .chest-reel-wrap::after { animation: none; }

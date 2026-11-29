@@ -2176,6 +2176,8 @@
   let bootGoal = 0;
   let bootFinished = false;
   let bootPulseTimer = null;
+  const bootFrames = Array.from(document.querySelectorAll(".boot-frame"));
+  let bootStage = -1;
 
   function paintBoot() {
     if (!bootBar) return;
@@ -2184,6 +2186,13 @@
     if (bootPercentEl) bootPercentEl.textContent = `${Math.round(value)}%`;
     if (bootTrack) {
       bootTrack.setAttribute("aria-valuenow", String(Math.round(value)));
+    }
+    // Katana charge stages track real load progress (5/25/50/75/90/100% art).
+    const stage = value < 15 ? 0 : value < 37 ? 1 : value < 62 ? 2
+      : value < 82 ? 3 : value < 96 ? 4 : 5;
+    if (stage !== bootStage) {
+      bootStage = stage;
+      bootFrames.forEach((frame, i) => frame.classList.toggle("is-on", i === stage));
     }
   }
 
