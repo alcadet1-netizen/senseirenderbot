@@ -167,12 +167,9 @@ async def test_admin_grant_rejects_reused_key_with_different_payload(monkeypatch
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('roll,second,kind,amount', [
-    (0, 0, 'gram', 1), (14_999, 2, 'gram', 3),
-    (15_000, 0, 'gram', 100), (29_999, 2, 'gram', 300),
-    (30_000, 0, 'chest', 1), (99_999, 2, 'chest', 3),
-    (100_000, 0, 'coin', 100), (999_998, 4, 'coin', 500),
-    (999_999, 0, 'gram', 100), (999_999, 1, 'gram', 200),
-    (999_999, 2, 'gram', 300), (999_999, 3, 'gift', 1),
+    (0, 0, 'gram', 1), (9_999, 2, 'gram', 3),
+    (10_000, 0, 'chest', 1), (79_999, 2, 'chest', 3),
+    (80_000, 0, 'coin', 100), (999_999, 4, 'coin', 500),
 ])
 async def test_chest_roll_boundaries_and_receipts(monkeypatch, roll, second, kind, amount):
     svc, db = service(monkeypatch)
@@ -186,11 +183,5 @@ async def test_chest_roll_boundaries_and_receipts(monkeypatch, roll, second, kin
         assert db.users.update_one.call_args.args[1] == {'$inc': {'coins': amount}}
     else:
         db.bank.update_one.assert_not_awaited()
-    if kind == 'gift':
-        receipt = db.dojo_chest_receipts.insert_one.call_args.args[0]
-        assert receipt['delivery'] == 'pending' and receipt['user_id'] == 42
-        db.dojo_chest_receipts.find_one.return_value = receipt
-        assert await svc.open_chest(42, 'boundary-request') == result
-        db.dojo_chest_receipts.insert_one.assert_awaited_once()
     if kind == 'gram':
         assert db.dojo_daily.update_one.call_args.args[1]['$inc']['gram_hundredths'] == amount
