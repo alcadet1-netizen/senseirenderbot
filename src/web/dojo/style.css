@@ -4823,25 +4823,16 @@ button:focus-visible {
     0 6px 24px rgba(0, 0, 0, .55),
     0 0 22px rgba(43, 255, 138, .3);
 }
-/* Lit marquee rails over the tape; they only chase while it spins. */
+/* Clean glass edge: a thin light rim on top plus the side vignette. */
 .chest-reel::before {
   content: "";
   position: absolute;
   z-index: 2;
   inset: 0;
   pointer-events: none;
-  background-image:
-    radial-gradient(circle at 4px 4px, #ffd97a 1.6px, rgba(255, 217, 122, 0) 2.4px),
-    radial-gradient(circle at 4px 4px, #ffd97a 1.6px, rgba(255, 217, 122, 0) 2.4px),
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .16) 0, rgba(255, 255, 255, .05) 1px, transparent 4px),
     linear-gradient(90deg, rgba(2, 13, 7, .92), transparent 13%, transparent 87%, rgba(2, 13, 7, .92));
-  background-size: 14px 8px, 14px 8px, 100% 100%;
-  background-position: 0 3px, 0 calc(100% - 3px), 0 0;
-  background-repeat: repeat-x, repeat-x, no-repeat;
-  animation: chest-rail-chase 1.6s linear infinite paused;
-}
-.chest-reel.spinning::before { animation-play-state: running; }
-@keyframes chest-rail-chase {
-  to { background-position: -14px 3px, -14px calc(100% - 3px), 0 0; }
 }
 .chest-placeholder { display: grid; place-items: center; height: 100%; color: #a2d4b2; font-size: 11px; letter-spacing: 1px; }
 .chest-reel-track {
@@ -5020,7 +5011,6 @@ button:focus-visible {
   html.motion-reduced .is-win .chest-spark,
   html.motion-reduced .chest-result:not(:empty) { animation: none; }
   html.motion-reduced .chest-reel { transition: none; }
-  html.motion-reduced .chest-reel::before { animation: none; }
   html.motion-reduced .chest-reel.is-racing { filter: none; }
   html.motion-reduced .chest-reel-wrap { transition: none; }
   html.motion-reduced .chest-reel-wrap::after { animation: none; }
