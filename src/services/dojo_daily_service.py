@@ -86,6 +86,31 @@ class DojoDailyService:
             return receipt
         return await transaction(self.mongo, work)
 
+    async def grant_admin_chests_by_id(self, user_id, amount, admin_id, request_id):
+        """Credit bonus chests to a known Telegram user id (reply-based grant)."""
+        if type(user_id) is not int or type(amount) is not int or not 1 <= amount <= 10000:
+            raise GameError('Укажи количество от 1 до 10000.')
+        now = datetime.now(timezone.utc)
+        async def work(session):
+            receipt = await self.db.dojo_admin_chest_grants.find_one({'_id': request_id}, session=session)
+            if receipt:
+                if (receipt.get('admin_id') != admin_id or receipt.get('amount') != amount
+                        or receipt.get('user_id') != user_id):
+                    raise GameError('Этот идентификатор уже использован для другой выдачи.')
+                return receipt
+            # The reply gives an exact user id; still require a registered
+            # profile because opening a chest reads that same document.
+            user = await self.db.users.find_one({'id': user_id}, session=session)
+            if not user or user.get('is_banned'):
+                raise GameError('Пользователь не найден. Он должен сначала зарегистрироваться у бота.')
+            await self.db.dojo_daily.update_one(
+                {'_id': user_id}, {'$inc': {'chests': amount}}, upsert=True, session=session)
+            receipt = {'_id': request_id, 'admin_id': admin_id, 'user_id': user_id,
+                       'username': user.get('username') or '', 'amount': amount, 'created_at': now}
+            await self.db.dojo_admin_chest_grants.insert_one(receipt, session=session)
+            return receipt
+        return await transaction(self.mongo, work)
+
     async def open_chest(self, uid, request_id):
         now = datetime.now(timezone.utc)
         today = now.date().isoformat()

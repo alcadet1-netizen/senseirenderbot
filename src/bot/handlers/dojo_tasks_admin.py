@@ -222,18 +222,39 @@ async def cmd_task_remove(message: Message, container: Container) -> None:
     await message.answer(f'⚪️ Задание {value} отключено.')
 
 
+USAGE_ADDCHANCE = (
+    'Использование: ответь на сообщение игрока командой /addchance 5, '
+    'или /addchance @username количество (1–10000).'
+)
+
+
 @router.message(Command('addchance'))
 async def cmd_addchance(message: Message, container: Container) -> None:
-    """Admin-only: durable and idempotent chest credit by registered username."""
+    """Admin-only: durable and idempotent chest credit by reply or @username."""
     parts = (message.text or '').split()
-    if (len(parts) != 3 or not parts[1].startswith('@') or
-            not parts[2].isascii() or not parts[2].isdigit() or len(parts[2]) > 5):
-        await message.answer('Использование: /addchance @username количество (1–10000).', parse_mode=None)
-        return
-    try:
-        receipt = await DojoDailyService(container.mongo_client).grant_admin_chests(
+    reply_user = getattr(getattr(message, 'reply_to_message', None), 'from_user', None)
+    if reply_user is not None and not reply_user.is_bot:
+        # Reply form: /addchance 5 — credit the replied-to player by user id.
+        if not (len(parts) == 2 and parts[1].isascii() and parts[1].isdigit()
+                and len(parts[1]) <= 5):
+            await message.answer(USAGE_ADDCHANCE, parse_mode=None)
+            return
+        grant = DojoDailyService(container.mongo_client).grant_admin_chests_by_id(
+            reply_user.id, int(parts[1]), message.from_user.id,
+            f'{message.chat.id}:{message.message_id}')
+        fallback = (f'@{reply_user.username}' if reply_user.username
+                    else reply_user.full_name or f'ID {reply_user.id}')
+    elif (len(parts) == 3 and parts[1].startswith('@') and parts[2].isascii()
+            and parts[2].isdigit() and len(parts[2]) <= 5):
+        grant = DojoDailyService(container.mongo_client).grant_admin_chests(
             parts[1][1:], int(parts[2]), message.from_user.id,
             f'{message.chat.id}:{message.message_id}')
+        fallback = f'@{parts[1][1:]}'
+    else:
+        await message.answer(USAGE_ADDCHANCE, parse_mode=None)
+        return
+    try:
+        receipt = await grant
     except GameError as exc:
         await message.answer(str(exc), parse_mode=None)
         return
@@ -244,8 +265,9 @@ async def cmd_addchance(message: Message, container: Container) -> None:
         logging.getLogger(__name__).exception('Dojo chest grant failed')
         await message.answer('Не удалось подтвердить выдачу. Проверь журнал перед повтором.', parse_mode=None)
         return
+    who = f'@{receipt["username"]}' if receipt.get('username') else fallback
     await message.answer(
-        f'✅ Выдано {receipt["amount"]} сундуков игроку @{receipt["username"]}. '
+        f'✅ Выдано {receipt["amount"]} сундуков игроку {who}. '
         'Они появятся в разделе CHANCE.', parse_mode=None)
 
 
