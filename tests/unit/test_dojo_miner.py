@@ -389,6 +389,7 @@ async def test_daily_and_chest_interface_describes_live_prizes():
     assert 'nearMissGift' in js and 'track.children[23]' in js and 'is-racing' in js
     assert 'rollback' in js and 'creep' in js and 'bounce' in js
     assert 'is-chest' in js
+    assert 'is-spin' in js and 'is-settling' in js and 'burstSparks' in js
     assert 'const border = distance + pitch - target.offsetWidth / 2' in js
 
 
@@ -415,6 +416,7 @@ async def test_jade_signal_font_and_compact_chest_assets():
     assert '#chest-sheet .daily-card' in css and 'overflow: hidden' in css
     assert 'class="chest-prizes"' in html
     assert 'chest-rail-chase' in css and 'chest-winner-hue' in css
+    assert 'chest-bang' in css and 'win-spark' in css and '@keyframes chest-prize-lock' in css
     for reward in ('0.01', '0.02', '0.03'):
         assert reward in html and reward in js
     assert 'track.children[22]' in js

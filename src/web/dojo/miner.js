@@ -3644,9 +3644,37 @@
     const roll = Math.random();
     return roll < 0.30 ? "clean" : roll < 0.56 ? "creep" : roll < 0.80 ? "rollback" : "bounce";
   }
+  // One-shot confetti burst from the winning chip: transform/opacity only,
+  // so it stays on the compositor. Tunable: PARTICLES count, spread, lifetime.
+  function burstSparks(host, target) {
+    if (motionReduced()) return;
+    const hostBox = host.getBoundingClientRect();
+    const box = target.getBoundingClientRect();
+    const cx = box.left - hostBox.left + box.width / 2;
+    const cy = box.top - hostBox.top + box.height / 2;
+    const colors = ["#ffd97a", "#8dffc0", "#7fe6ff", "#ffffff", "#d2a8ff"];
+    for (let i = 0; i < 18; i++) {
+      const spark = document.createElement("span");
+      spark.className = "win-spark";
+      spark.style.left = `${cx}px`;
+      spark.style.top = `${cy}px`;
+      spark.style.background = colors[i % colors.length];
+      host.appendChild(spark);
+      const angle = (Math.PI * 2 * i) / 18 + Math.random() * 0.6;
+      const dist = 46 + Math.random() * 74;
+      const dx = Math.cos(angle) * dist;
+      const dy = Math.sin(angle) * dist * 0.7;
+      const anim = spark.animate([
+        {transform: "translate(-50%, -50%) scale(1)", opacity: 1},
+        {transform: `translate(calc(-50% + ${dx.toFixed(1)}px), calc(-50% + ${dy.toFixed(1)}px)) scale(.2)`, opacity: 0},
+      ], {duration: 720 + Math.round(Math.random() * 380), easing: "cubic-bezier(.15,.65,.35,1)", fill: "forwards"});
+      anim.finished.then(() => spark.remove(), () => spark.remove());
+    }
+  }
   async function animateChest(prize) {
     const reel = $("chest-reel");
     const scene = $("chest-scene");
+    const wrap = reel.parentElement;
     const result = $("chest-result");
     const isGram = prize.kind === "gram";
     const isChest = prize.kind === "chest";
@@ -3746,21 +3774,32 @@
         ];
       }
       track.style.transform = scroll(startX);
+      // PHASE start->spin: whole-machine lean-in (zoom) while the tape races.
+      wrap.classList.add("is-spin");
       let scaling = true;
       const magnify = () => {
         if (!scaling) return;
         const centre = reel.getBoundingClientRect().left + reel.clientWidth / 2;
+        const settling = reel.classList.contains("is-settling");
         for (const cell of track.children) {
           const box = cell.getBoundingClientRect();
           const proximity = Math.max(0, 1 - Math.abs(box.left + box.width / 2 - centre) / 150);
           cell.style.scale = String(1 + proximity * 0.12);
+          // PHASE settle: depth-of-field - everything away from centre blurs.
+          const focus = settling && proximity < 0.6
+            ? `blur(${((1 - proximity) * 2.4).toFixed(2)}px)` : "";
+          if (cell.style.filter !== focus) cell.style.filter = focus;
         }
         requestAnimationFrame(magnify);
       };
       requestAnimationFrame(magnify);
       reel.classList.add("spinning");
       reel.classList.add("is-racing");
-      const race = setTimeout(() => reel.classList.remove("is-racing"), Math.round(duration * 0.55));
+      // PHASE slow: speed blur hands over to focus blur around 60% of the trip.
+      const race = setTimeout(() => {
+        reel.classList.remove("is-racing");
+        reel.classList.add("is-settling");
+      }, Math.round(duration * 0.6));
       try {
         const animation = track.animate(frames, {duration, fill: "forwards"});
         await animation.finished;
@@ -3769,8 +3808,10 @@
         clearTimeout(race);
         scaling = false;
         reel.classList.remove("is-racing");
+        reel.classList.remove("is-settling");
         reel.classList.remove("spinning");
-        for (const cell of track.children) cell.style.scale = "";
+        wrap.classList.remove("is-spin");
+        for (const cell of track.children) { cell.style.scale = ""; cell.style.filter = ""; }
         // Keep the exact landing inline so a resize can re-align the winner.
         track.style.transform = scroll(final);
       }
@@ -3779,6 +3820,12 @@
     }
     target.classList.add("is-winner");
     const pointer = document.querySelector(".chest-pointer");
+    if (!reduced) {
+      // PHASE win: flash + vignette, then confetti from the winning chip.
+      reel.classList.add("is-bang");
+      setTimeout(() => reel.classList.remove("is-bang"), 800);
+      burstSparks(wrap, target);
+    }
     if (pointer && !reduced) {
       pointer.classList.remove("is-flash");
       void pointer.offsetWidth;
