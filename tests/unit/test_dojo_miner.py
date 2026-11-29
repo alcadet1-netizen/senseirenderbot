@@ -388,6 +388,7 @@ async def test_daily_and_chest_interface_describes_live_prizes():
     # Varied tape and endings: near-miss gift, shuffled cells, speed blur.
     assert 'nearMissGift' in js and 'track.children[23]' in js and 'is-racing' in js
     assert 'rollback' in js and 'creep' in js and 'bounce' in js
+    assert 'const border = distance + pitch - target.offsetWidth / 2' in js
 
 
 @pytest.mark.asyncio
