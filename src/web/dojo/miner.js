@@ -2170,7 +2170,7 @@
   const bootPercentEl = $("boot-percent");
   const bootTrack = $("boot-track");
   const bootStatusEl = $("boot-status");
-  const bootRail = $("boot-rail");
+  const bootRail = document.querySelector(".boot-rail");
   const bootHog = document.querySelector(".boot-hog");
   const BOOT_MIN_MS = 1600;
   const bootStartedAt = performance.now();

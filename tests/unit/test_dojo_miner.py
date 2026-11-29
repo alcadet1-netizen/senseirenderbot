@@ -79,7 +79,7 @@ async def test_miner_has_boot_screen():
         js = await (await client.get('/miniapp/dojo/miner.js')).text()
     assert 'id="boot"' in html
     assert '/miniapp/dojo/assets/boot-katana.jpg' in html and 'boot-hero' in html
-    assert 'boot-hog' in html and 'boot-rail' in html
+    assert 'boot-hog' in html and 'id="boot-rail"' in html
     assert 'id="boot-bar"' in html and 'id="boot-percent"' in html
     assert 'ЗАГРУЗКА…' in html and 'SENSEI' in html and 'POINTS' in html
     assert 'role="progressbar"' in html
