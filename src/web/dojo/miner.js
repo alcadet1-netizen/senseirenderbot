@@ -2170,14 +2170,13 @@
   const bootPercentEl = $("boot-percent");
   const bootTrack = $("boot-track");
   const bootStatusEl = $("boot-status");
+  const bootRail = $("boot-rail");
   const BOOT_MIN_MS = 1600;
   const bootStartedAt = performance.now();
   let bootProgress = 0;
   let bootGoal = 0;
   let bootFinished = false;
   let bootPulseTimer = null;
-  const bootFrames = Array.from(document.querySelectorAll(".boot-frame"));
-  let bootStage = -1;
 
   function paintBoot() {
     if (!bootBar) return;
@@ -2187,13 +2186,8 @@
     if (bootTrack) {
       bootTrack.setAttribute("aria-valuenow", String(Math.round(value)));
     }
-    // Katana charge stages track real load progress (5/25/50/75/90/100% art).
-    const stage = value < 15 ? 0 : value < 37 ? 1 : value < 62 ? 2
-      : value < 82 ? 3 : value < 96 ? 4 : 5;
-    if (stage !== bootStage) {
-      bootStage = stage;
-      bootFrames.forEach((frame, i) => frame.classList.toggle("is-on", i === stage));
-    }
+    // The little hedgehog runs at the leading edge of the fill.
+    if (bootRail) bootRail.style.setProperty("--boot-progress", `${value}%`);
   }
 
   function bootSetGoal(goal, status) {
@@ -2229,6 +2223,33 @@
       spark.style.setProperty("--duration", `${rnd(5, 11)}s`);
       spark.style.setProperty("--delay", `${rnd(-10, 2)}s`);
       sparks.append(spark);
+    }
+    const motes = $("boot-motes");
+    if (motes) {
+      for (let i = 0; i < 12; i++) {
+        const mote = document.createElement("i");
+        mote.className = "boot-mote";
+        mote.style.setProperty("--x", `${rnd(6, 94)}%`);
+        mote.style.setProperty("--y", `${rnd(12, 90)}%`);
+        mote.style.setProperty("--size", `${rnd(2, 4.4)}px`);
+        mote.style.setProperty("--dx", `${rnd(-24, 24)}px`);
+        mote.style.setProperty("--dy", `${rnd(-64, -20)}px`);
+        mote.style.setProperty("--duration", `${rnd(6, 12)}s`);
+        mote.style.setProperty("--delay", `${rnd(-14, 0)}s`);
+        motes.append(mote);
+      }
+      for (let i = 0; i < 8; i++) {
+        const dust = document.createElement("i");
+        dust.className = "boot-dust";
+        dust.style.setProperty("--x", `${rnd(4, 96)}%`);
+        dust.style.setProperty("--y", `${rnd(8, 92)}%`);
+        dust.style.setProperty("--size", `${rnd(1, 2.2)}px`);
+        dust.style.setProperty("--dx", `${rnd(-30, 30)}px`);
+        dust.style.setProperty("--dy", `${rnd(-36, 36)}px`);
+        dust.style.setProperty("--duration", `${rnd(15, 26)}s`);
+        dust.style.setProperty("--delay", `${rnd(-24, 0)}s`);
+        motes.append(dust);
+      }
     }
     paintBoot();
     bootSetGoal(8);

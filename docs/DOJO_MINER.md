@@ -18,7 +18,7 @@
 ## Запуск
 
 `/dojo` в личке открывает Mini App. HTTPS URL — `DOJO_APP_URL` или `RENDER_EXTERNAL_URL/miniapp/dojo`.
-Статика: `src/web/dojo/{index.html,style.css,miner.js,assets/sensei.webp,assets/boot-katana-0..5.jpg}`, регистрация `setup_dojo(app, container)`. Стартовый экран заряжает катану: кадры `boot-katana-*` переключаются по прогрессу загрузки (5/25/50/75/90/100%).
+Статика: `src/web/dojo/{index.html,style.css,miner.js,assets/sensei.webp,assets/boot-katana.jpg}`, регистрация `setup_dojo(app, container)`. Стартовый экран: одна катана-картинка `boot-katana.jpg`, живой магический шлейф (слои `.boot-aura`), магические частицы `.boot-mote` и атмосферная пыль `.boot-dust`; внизу аккуратная полоса, по верхнему краю которой бежит ёжик — его позиция (`--boot-progress`) следует за реальным прогрессом загрузки.
 Старые игровые маршруты, Three.js и Canvas-движок удалены.
 
 ## Цикл
