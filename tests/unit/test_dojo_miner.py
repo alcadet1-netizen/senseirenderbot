@@ -415,7 +415,7 @@ async def test_jade_signal_font_and_compact_chest_assets():
     assert 'sensei-border-dot' in css and 'sensei-tile-pulse' in css
     assert '#chest-sheet .daily-card' in css and 'overflow: hidden' in css
     assert 'class="chest-prizes"' in html
-    assert 'chest-rail-chase' in css and 'chest-winner-hue' in css
+    assert 'chest-rail-chase' not in css and 'chest-winner-hue' in css
     assert 'chest-bang' in css and 'win-spark' in css and '@keyframes chest-prize-lock' in css
     for reward in ('0.01', '0.02', '0.03'):
         assert reward in html and reward in js
