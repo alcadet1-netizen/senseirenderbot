@@ -2171,12 +2171,15 @@
   const bootTrack = $("boot-track");
   const bootStatusEl = $("boot-status");
   const bootRail = $("boot-rail");
+  const bootHog = document.querySelector(".boot-hog");
   const BOOT_MIN_MS = 1600;
   const bootStartedAt = performance.now();
   let bootProgress = 0;
   let bootGoal = 0;
   let bootFinished = false;
   let bootPulseTimer = null;
+  let hogLastValue = 0;
+  let hogLastAt = performance.now();
 
   function paintBoot() {
     if (!bootBar) return;
@@ -2186,8 +2189,24 @@
     if (bootTrack) {
       bootTrack.setAttribute("aria-valuenow", String(Math.round(value)));
     }
-    // The little hedgehog runs at the leading edge of the fill.
+    // The little hedgehog runs at the leading edge of the fill. Its
+    // stride follows the fill velocity: a fast scamper while the bar
+    // jumps, a lively trot while it drifts, a rest while it waits.
     if (bootRail) bootRail.style.setProperty("--boot-progress", `${value}%`);
+    if (bootHog) {
+      const now = performance.now();
+      const dt = Math.max(1, now - hogLastAt);
+      const vel = ((value - hogLastValue) * 1000) / dt;
+      hogLastAt = now;
+      hogLastValue = value;
+      if (vel < 1.2) {
+        bootHog.classList.add("is-idle");
+      } else {
+        bootHog.classList.remove("is-idle");
+        const step = Math.min(0.4, Math.max(0.14, 3.2 / (vel + 6)));
+        bootHog.style.setProperty("--hog-step", `${step.toFixed(2)}s`);
+      }
+    }
   }
 
   function bootSetGoal(goal, status) {
