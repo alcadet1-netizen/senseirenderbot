@@ -404,7 +404,8 @@ async def test_jade_signal_font_and_compact_chest_assets():
     app = web.Application()
     setup_dojo(app)
     async with TestClient(TestServer(app)) as client:
-        for name in ('golos-text-variable', 'unbounded-variable', 'dseg7-classic-regular'):
+        for name in ('golos-text-variable', 'unbounded-variable', 'dseg7-classic-regular',
+                     'shantell-sans-cyrillic', 'shantell-sans-latin'):
             response = await client.get(f'/miniapp/dojo/assets/{name}.woff2')
             assert response.status == 200
             assert (await response.read()).startswith(b'wOF2')
@@ -416,7 +417,9 @@ async def test_jade_signal_font_and_compact_chest_assets():
         css = await (await client.get('/miniapp/dojo/style.css')).text()
         js = await (await client.get('/miniapp/dojo/miner.js')).text()
     assert 'rail-path-dot' in html and 'id="chest-open"' in html
-    assert '@font-face' in css and all(f'font-family: "{name}"' in css for name in ('Golos Text', 'Unbounded', 'DSEG7 Classic', 'Rubik Scribble'))
+    assert 'shantell-sans-cyrillic.woff2' in html and 'rel="preload"' in html
+    assert '#chest-sheet {' in css and 'font-family: "Shantell Sans"' in css
+    assert '@font-face' in css and all(f'font-family: "{name}"' in css for name in ('Golos Text', 'Unbounded', 'DSEG7 Classic', 'Rubik Scribble', 'Shantell Sans'))
     assert 'alt="SENSEICOIN"' in html and 'senseicoin-wordmark.svg' in html
     assert 'sensei-border-dot' in css and 'sensei-tile-pulse' in css
     assert '#chest-sheet .daily-card' in css and 'overflow: hidden' in css

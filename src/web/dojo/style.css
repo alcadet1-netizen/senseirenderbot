@@ -5166,7 +5166,7 @@ button:focus-visible {
 .reel-prize strong {
   position: relative;
   z-index: 1;
-  font-family: "DSEG7 Classic", "Unbounded", monospace;
+  font-family: "Shantell Sans", "Unbounded", sans-serif;
   font-size: clamp(10px, 1.8vh, 15px);
   letter-spacing: .5px;
   line-height: 1.2;
@@ -5357,9 +5357,14 @@ button:focus-visible {
 }
 #chest-sheet .view-eyebrow, #chest-sheet h2, #chest-sheet p { margin: 0; }
 #chest-sheet h2 { font-size: clamp(15px, 3vh, 21px); }
-/* Rubik Scribble accent on the sheet's hero lines. Tunable: pick other selectors here. */
+/* Shantell Sans is the one font of the whole CHANCE sheet: hero lines,
+   body copy and reel digits share it, so nothing swaps mid-open.
+   Tunable: pick other selectors here. */
+#chest-sheet {
+  font-family: "Shantell Sans", system-ui, sans-serif;
+}
 #chest-title, #chest-sheet .chest-result, .chest-placeholder {
-  font-family: "Rubik Scribble", "Unbounded", sans-serif;
+  font-family: "Shantell Sans", "Unbounded", sans-serif;
   font-weight: 400;
   letter-spacing: normal;
 }
@@ -5599,6 +5604,22 @@ button:focus-visible {
   src: url("/miniapp/dojo/assets/rubik-scribble-latin.woff2") format("woff2");
   font-style: normal;
   font-weight: 400;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Shantell Sans";
+  src: url("/miniapp/dojo/assets/shantell-sans-cyrillic.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Shantell Sans";
+  src: url("/miniapp/dojo/assets/shantell-sans-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 300 800;
   font-display: swap;
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
