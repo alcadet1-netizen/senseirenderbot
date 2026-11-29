@@ -45,7 +45,7 @@ async def test_miner_assets_and_csp():
         for path in ('/miniapp/dojo', '/miniapp/dojo/', '/miniapp/dojo/style.css',
                      '/miniapp/dojo/miner.js', '/miniapp/dojo/motion.js', '/miniapp/dojo/assets/sensei.webp',
                      '/miniapp/dojo/assets/loading-hero.webp',
-                     '/miniapp/dojo/assets/boot-katana-0.jpg'):
+                     '/miniapp/dojo/assets/boot-katana.jpg'):
             response = await client.get(path)
             assert response.status == 200, path
             assert "connect-src 'self'" in response.headers['Content-Security-Policy']
@@ -78,17 +78,18 @@ async def test_miner_has_boot_screen():
         css = await (await client.get('/miniapp/dojo/style.css')).text()
         js = await (await client.get('/miniapp/dojo/miner.js')).text()
     assert 'id="boot"' in html
-    assert '/miniapp/dojo/assets/boot-katana-0.jpg' in html and 'boot-frame' in html
+    assert '/miniapp/dojo/assets/boot-katana.jpg' in html and 'boot-hero' in html
+    assert 'boot-hog' in html and 'boot-rail' in html
     assert 'id="boot-bar"' in html and 'id="boot-percent"' in html
     assert 'ЗАГРУЗКА…' in html and 'SENSEI' in html and 'POINTS' in html
     assert 'role="progressbar"' in html
     assert '.boot-puff' in css and '.boot-spark' in css
-    assert '.boot-frame.is-on' in css
+    assert '.boot-aura' in css and '.boot-hog' in css and '.boot-mote' in css
     assert '@keyframes boot-smoke-drift' in css
     assert '.boot.is-done' in css
     assert 'prefers-reduced-motion' in css
     assert 'function seedBoot' in js
-    assert 'boot-frame' in js
+    assert '--boot-progress' in js and 'boot-mote' in js
     assert 'function bootSetGoal' in js
     assert 'refresh().finally(' in js and '9000' in js
     assert '"ЗАГРУЗКА…": "LOADING…"' in js

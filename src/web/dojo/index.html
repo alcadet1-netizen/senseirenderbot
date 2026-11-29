@@ -17,16 +17,15 @@
     <main id="app" class="phase-ready">
       <div id="boot" class="boot">
         <div class="boot-art" aria-hidden="true">
-          <img class="boot-frame is-on" src="/miniapp/dojo/assets/boot-katana-0.jpg" alt="" />
-          <img class="boot-frame" src="/miniapp/dojo/assets/boot-katana-1.jpg" alt="" />
-          <img class="boot-frame" src="/miniapp/dojo/assets/boot-katana-2.jpg" alt="" />
-          <img class="boot-frame" src="/miniapp/dojo/assets/boot-katana-3.jpg" alt="" />
-          <img class="boot-frame" src="/miniapp/dojo/assets/boot-katana-4.jpg" alt="" />
-          <img class="boot-frame" src="/miniapp/dojo/assets/boot-katana-5.jpg" alt="" />
+          <img class="boot-hero" src="/miniapp/dojo/assets/boot-katana.jpg" alt="" />
+          <span class="boot-aura aura-a"></span>
+          <span class="boot-aura aura-b"></span>
+          <span class="boot-aura aura-c"></span>
         </div>
         <span class="boot-scrim" aria-hidden="true"></span>
         <div id="boot-smoke" class="boot-smoke" aria-hidden="true"></div>
         <div id="boot-sparks" class="boot-sparks" aria-hidden="true"></div>
+        <div id="boot-motes" class="boot-motes" aria-hidden="true"></div>
         <div class="boot-top">
           <svg class="boot-torii" viewBox="0 0 40 32" aria-hidden="true">
             <path
@@ -45,17 +44,39 @@
           >
             ЗАГРУЗКА…
           </p>
-          <div
-            id="boot-track"
-            class="boot-track"
-            role="progressbar"
-            aria-label="Загрузка SenseiCoin"
-            data-i18n-aria="Загрузка SenseiCoin"
-            aria-valuemin="0"
-            aria-valuemax="100"
-            aria-valuenow="0"
-          >
-            <span id="boot-bar" class="boot-bar"></span>
+          <div class="boot-rail">
+            <div
+              id="boot-track"
+              class="boot-track"
+              role="progressbar"
+              aria-label="Загрузка SenseiCoin"
+              data-i18n-aria="Загрузка SenseiCoin"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+            >
+              <span id="boot-bar" class="boot-bar"></span>
+            </div>
+            <span class="boot-hog" aria-hidden="true">
+              <svg class="boot-hog-svg" viewBox="0 0 64 46">
+                <path class="hog-leg hog-leg-far" d="M20 36q-2 4-5 6" />
+                <path class="hog-leg hog-leg-far" d="M44 36q2 45 5" />
+                <path class="hog-leg hog-leg-a" d="M26 37q-2 4-6 6" />
+                <path class="hog-leg hog-leg-b" d="M40 37q3 47 5" />
+                <ellipse class="hog-belly" cx="32" cy="31" rx="26" ry="8.5" />
+                <path
+                  class="hog-shell"
+                  d="M6 32C3 26 5 20 9 16L7 10l6 3 1-7 6 4 3-6 6 4 3-5 5 4 5-3 3 5 5 1c2 5 1 12-2 17z"
+                />
+                <circle class="hog-ear" cx="45" cy="16" r="4.2" />
+                <ellipse class="hog-face" cx="50" cy="27.5" rx="11" ry="8.5" />
+                <circle class="hog-blush" cx="53" cy="30.5" r="2.6" />
+                <circle class="hog-eye" cx="53" cy="24.5" r="2.1" />
+                <circle class="hog-eye-hi" cx="53.8" cy="23.7" r="0.8" />
+                <path class="hog-smile" d="M55.5 30q2 2 4.5-.5" />
+                <circle class="hog-nose" cx="60.5" cy="28" r="2.3" />
+              </svg>
+            </span>
           </div>
           <b id="boot-percent" class="boot-percent">0%</b>
         </div>

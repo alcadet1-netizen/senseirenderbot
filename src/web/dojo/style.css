@@ -3524,25 +3524,59 @@ button:focus-visible {
   z-index: -3;
   width: 104%;
   height: 104%;
-  object-fit: cover;
-  object-position: center 32%;
-  filter: brightness(0.92) saturate(1.08) contrast(1.03);
+  isolation: isolate;
   animation: boot-breathe 16s ease-in-out infinite;
 }
 
-/* Katana charge frames: the blade lights up as the real load progresses
-   (5/25/50/75/90/100% art). Tunable: stage count and crossfade speed. */
-.boot-frame {
+/* Single hero plate: one charging-katana picture for the whole load. */
+.boot-hero {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center 32%;
-  opacity: 0;
-  transition: opacity 0.7s ease;
+  object-position: center 34%;
+  filter: brightness(0.92) saturate(1.08) contrast(1.03);
 }
-.boot-frame.is-on { opacity: 1; }
+
+/* Living magic plume: blurred green blobs slowly orbit the blade so the
+   painted smoke trail keeps swirling like real fumes.
+   Tunable: per-layer speed via --aura-d, size via width. */
+.boot-aura {
+  position: absolute;
+  left: 50%;
+  top: 47%;
+  width: min(74vw, 430px);
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 50% 14%,
+    rgba(74, 255, 154, 0.5) 0%,
+    rgba(24, 214, 100, 0.22) 34%,
+    rgba(0, 90, 40, 0) 66%
+  );
+  filter: blur(24px);
+  mix-blend-mode: screen;
+  opacity: 0.55;
+  animation: boot-aura-orbit var(--aura-d, 17s) linear infinite;
+  pointer-events: none;
+}
+
+.aura-b {
+  --aura-d: 26s;
+  top: 58%;
+  width: min(54vw, 320px);
+  opacity: 0.4;
+  animation-direction: reverse;
+}
+
+.aura-c {
+  --aura-d: 12s;
+  top: 38%;
+  width: min(88vw, 520px);
+  opacity: 0.3;
+}
 
 .boot-scrim {
   position: absolute;
@@ -3615,6 +3649,44 @@ button:focus-visible {
   animation: boot-spark-rise var(--duration) linear var(--delay) infinite;
 }
 
+.boot-motes {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Magic motes: glowing green spores that hover around the blade. */
+.boot-mote {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  background: #9dffc8;
+  box-shadow:
+    0 0 7px rgba(84, 255, 157, 0.95),
+    0 0 16px rgba(56, 244, 135, 0.45);
+  opacity: 0;
+  animation: boot-mote-float var(--duration) ease-in-out var(--delay) infinite
+    alternate;
+}
+
+/* Atmospheric dust: faint pale motes drifting through the air. */
+.boot-dust {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  background: rgba(216, 255, 234, 0.9);
+  opacity: 0;
+  animation: boot-dust-drift var(--duration) linear var(--delay) infinite;
+}
+
 .boot-top {
   position: relative;
   z-index: 2;
@@ -3660,7 +3732,7 @@ button:focus-visible {
 }
 
 .boot-status {
-  margin: 0 0 12px;
+  margin: 0 0 clamp(30px, 4.8vh, 42px);
   padding-left: 0.42em;
   color: #ddffea;
   font-size: clamp(9px, 2.3vw, 12px);
@@ -3720,6 +3792,97 @@ button:focus-visible {
   letter-spacing: 0.18em;
   line-height: 1;
   text-shadow: 0 0 12px rgba(84, 255, 157, 0.55);
+}
+
+/* Bottom rail: the neat progress bar with a little hedgehog running at
+   the leading edge of the fill (position: --boot-progress).
+   Tunable: hog size via clamp, run cycle via hog-run/hog-step. */
+.boot-rail {
+  position: relative;
+  width: 100%;
+}
+
+.boot-hog {
+  position: absolute;
+  bottom: calc(100% - 2px);
+  left: clamp(17px, var(--boot-progress, 0%), calc(100% - 17px));
+  width: clamp(32px, 9vw, 42px);
+  translate: -50% 0;
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.55));
+  animation: hog-run 0.28s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+.boot-hog-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.boot-hog-svg .hog-leg {
+  fill: none;
+  stroke: #7a4e26;
+  stroke-width: 4.5;
+  stroke-linecap: round;
+}
+
+.boot-hog-svg .hog-leg-far {
+  stroke: #573318;
+  stroke-width: 4;
+}
+
+.boot-hog-svg .hog-leg-a,
+.boot-hog-svg .hog-leg-b {
+  transform-box: fill-box;
+  transform-origin: top center;
+  animation: hog-step 0.28s ease-in-out infinite alternate;
+}
+
+.boot-hog-svg .hog-leg-b {
+  animation-direction: alternate-reverse;
+}
+
+.boot-hog-svg .hog-belly {
+  fill: #f2d9ac;
+}
+
+.boot-hog-svg .hog-shell {
+  fill: #5d3a1c;
+  stroke: #432a11;
+  stroke-width: 1;
+}
+
+.boot-hog-svg .hog-ear {
+  fill: #f2d9ac;
+  stroke: #432a11;
+  stroke-width: 1;
+}
+
+.boot-hog-svg .hog-face {
+  fill: #f7e3b8;
+}
+
+.boot-hog-svg .hog-eye {
+  fill: #241a10;
+}
+
+.boot-hog-svg .hog-eye-hi {
+  fill: #fff;
+}
+
+.boot-hog-svg .hog-nose {
+  fill: #2b1d10;
+}
+
+.boot-hog-svg .hog-blush {
+  fill: rgba(255, 150, 160, 0.4);
+}
+
+.boot-hog-svg .hog-smile {
+  fill: none;
+  stroke: #2b1d10;
+  stroke-width: 1.3;
+  stroke-linecap: round;
 }
 
 .boot-foot {
@@ -3812,6 +3975,64 @@ button:focus-visible {
   }
 }
 
+@keyframes boot-aura-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes boot-mote-float {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.6);
+  }
+
+  25% {
+    opacity: 0.95;
+  }
+
+  100% {
+    opacity: 0.2;
+    transform: translate3d(var(--dx), var(--dy), 0) scale(1);
+  }
+}
+
+@keyframes boot-dust-drift {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+
+  14% {
+    opacity: 0.5;
+  }
+
+  86% {
+    opacity: 0.35;
+  }
+
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--dx), var(--dy), 0);
+  }
+}
+
+@keyframes hog-run {
+  to {
+    transform: translateY(-1.5px);
+  }
+}
+
+@keyframes hog-step {
+  from {
+    transform: rotate(-20deg);
+  }
+
+  to {
+    transform: rotate(20deg);
+  }
+}
+
 @media (max-height: 640px) {
   .boot-top {
     gap: 5px;
@@ -3833,7 +4054,7 @@ button:focus-visible {
   }
 
   .boot-status {
-    margin-bottom: 9px;
+    margin-bottom: 26px;
     font-size: 9px;
   }
 
@@ -3850,8 +4071,15 @@ button:focus-visible {
 @media all {
   html.motion-reduced .boot,
   html.motion-reduced .boot-art,
+  html.motion-reduced .boot-hero,
+  html.motion-reduced .boot-aura,
   html.motion-reduced .boot-puff,
   html.motion-reduced .boot-spark,
+  html.motion-reduced .boot-mote,
+  html.motion-reduced .boot-dust,
+  html.motion-reduced .boot-hog,
+  html.motion-reduced .boot-hog-svg .hog-leg-a,
+  html.motion-reduced .boot-hog-svg .hog-leg-b,
   html.motion-reduced .boot-bar,
   html.motion-reduced .boot-bar::after {
     animation: none;
@@ -5026,7 +5254,6 @@ button:focus-visible {
   html.motion-reduced .is-win .chest-spark,
   html.motion-reduced .chest-result:not(:empty) { animation: none; }
   html.motion-reduced .chest-reel { transition: none; }
-  html.motion-reduced .boot-frame { transition: none; }
   html.motion-reduced .chest-reel.is-racing { filter: none; }
   html.motion-reduced .chest-reel-wrap { transition: none; }
   html.motion-reduced .chest-reel-wrap::after { animation: none; }

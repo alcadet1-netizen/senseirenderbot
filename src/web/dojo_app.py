@@ -40,18 +40,13 @@ ASSETS = {
     'assets/sticker-hero-vs.jpg',
     'assets/duel-court.webp',
     'assets/sensei.webp',
+    'assets/boot-katana.jpg',
     'assets/loading-hero.webp',
     'assets/senseicoin-wordmark.svg',
     'assets/unbounded-variable.woff2',
     'assets/golos-text-variable.woff2',
     'assets/dseg7-classic-regular.woff2',
     'assets/rubik-scribble-cyrillic.woff2',
-    'assets/boot-katana-0.jpg',
-    'assets/boot-katana-1.jpg',
-    'assets/boot-katana-2.jpg',
-    'assets/boot-katana-3.jpg',
-    'assets/boot-katana-4.jpg',
-    'assets/boot-katana-5.jpg',
     'assets/rubik-scribble-latin.woff2',
     'assets/sensei-style-400.woff2',
     'assets/sensei-style-700.woff2',
@@ -477,7 +472,7 @@ def setup_dojo(app, container=None):
     app.router.add_get(
         '/miniapp/dojo/{asset:style\\.css|miner\\.js|motion\\.js}', page)
     app.router.add_get(
-        '/miniapp/dojo/assets/{asset:dojo-arena\\.jpg|ninja-fighter\\.jpg|dojo-temple-bg\\.jpg|ninja-sensei-1\\.png|ninja-sensei-2\\.png|sticker-hero-vs\\.jpg|duel-court\\.webp|sensei\\.webp|loading-hero\\.webp|senseicoin-wordmark\\.svg|unbounded-variable\\.woff2|golos-text-variable\\.woff2|dseg7-classic-regular\\.woff2|rubik-scribble-cyrillic\\.woff2|rubik-scribble-latin\\.woff2|boot-katana-[0-5]\\.jpg|sensei-style-(?:400|700)\\.woff2}', page)
+        '/miniapp/dojo/assets/{asset:dojo-arena\\.jpg|ninja-fighter\\.jpg|dojo-temple-bg\\.jpg|ninja-sensei-1\\.png|ninja-sensei-2\\.png|sticker-hero-vs\\.jpg|duel-court\\.webp|sensei\\.webp|loading-hero\\.webp|senseicoin-wordmark\\.svg|unbounded-variable\\.woff2|golos-text-variable\\.woff2|dseg7-classic-regular\\.woff2|rubik-scribble-cyrillic\\.woff2|rubik-scribble-latin\\.woff2|boot-katana\\.jpg|sensei-style-(?:400|700)\\.woff2}', page)
     app.router.add_post(
         '/miniapp/dojo/api/{action:admin_tasks|admin_save|admin_toggle|admin_grant|entry|state|profile|start|circle|collect|tasks|task|upgrades|buy|bank|burn|referrals|vs_private_share|vs_share_result|vs_chats|vs_invite|vs_accept|vs_state|vs_publish|vs_commit|vs_move|vs_rooms|vs_room_create|vs_room_join|vs_room_close|ref_claim|share|daily|daily_claim|chest}',
         api)
