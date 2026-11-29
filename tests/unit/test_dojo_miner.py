@@ -410,7 +410,7 @@ async def test_jade_signal_font_and_compact_chest_assets():
         css = await (await client.get('/miniapp/dojo/style.css')).text()
         js = await (await client.get('/miniapp/dojo/miner.js')).text()
     assert 'rail-path-dot' in html and 'id="chest-open"' in html
-    assert '@font-face' in css and all(f'font-family: "{name}"' in css for name in ('Golos Text', 'Unbounded', 'DSEG7 Classic'))
+    assert '@font-face' in css and all(f'font-family: "{name}"' in css for name in ('Golos Text', 'Unbounded', 'DSEG7 Classic', 'Rubik Scribble'))
     assert 'alt="SENSEICOIN"' in html and 'senseicoin-wordmark.svg' in html
     assert 'sensei-border-dot' in css and 'sensei-tile-pulse' in css
     assert '#chest-sheet .daily-card' in css and 'overflow: hidden' in css
