@@ -349,6 +349,46 @@ async def test_addchance_rejects_bad_syntax(text):
 
 
 @pytest.mark.asyncio
+async def test_addchance_reply_grants_by_user_id(monkeypatch):
+    from src.bot.handlers.dojo_tasks_admin import cmd_addchance
+    grant = AsyncMock(return_value={'amount': 5, 'username': 'Example', 'user_id': 77})
+    monkeypatch.setattr('src.bot.handlers.dojo_tasks_admin.DojoDailyService',
+                        lambda mongo: SimpleNamespace(grant_admin_chests_by_id=grant))
+    reply = SimpleNamespace(from_user=SimpleNamespace(
+        id=77, is_bot=False, username='Example', full_name='Example User'))
+    msg = SimpleNamespace(text='/addchance 5', from_user=SimpleNamespace(id=8),
+                          chat=SimpleNamespace(id=123), message_id=456,
+                          reply_to_message=reply, answer=AsyncMock())
+    await cmd_addchance(msg, SimpleNamespace(mongo_client=object()))
+    grant.assert_awaited_once_with(77, 5, 8, '123:456')
+    assert '5 сундуков' in msg.answer.call_args.args[0]
+    assert '@Example' in msg.answer.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_addchance_reply_without_amount_shows_usage():
+    from src.bot.handlers.dojo_tasks_admin import cmd_addchance
+    reply = SimpleNamespace(from_user=SimpleNamespace(
+        id=77, is_bot=False, username='Example', full_name='Example User'))
+    msg = SimpleNamespace(text='/addchance', from_user=SimpleNamespace(id=8),
+                          reply_to_message=reply, answer=AsyncMock())
+    await cmd_addchance(msg, SimpleNamespace())
+    assert 'Использование' in msg.answer.call_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_addchance_reply_to_bot_falls_back_to_usage():
+    from src.bot.handlers.dojo_tasks_admin import cmd_addchance
+    reply = SimpleNamespace(from_user=SimpleNamespace(
+        id=99, is_bot=True, username='SenseiBot', full_name='Sensei'))
+    msg = SimpleNamespace(text='/addchance 5', from_user=SimpleNamespace(id=8),
+                          chat=SimpleNamespace(id=123), message_id=456,
+                          reply_to_message=reply, answer=AsyncMock())
+    await cmd_addchance(msg, SimpleNamespace())
+    assert 'Использование' in msg.answer.call_args.args[0]
+
+
+@pytest.mark.asyncio
 async def test_task_add_reuses_task_created_from_miniapp():
     """/task_add и мини-апп должны править одно и то же задание.
 

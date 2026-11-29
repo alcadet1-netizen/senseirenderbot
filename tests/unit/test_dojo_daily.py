@@ -165,6 +165,66 @@ async def test_admin_grant_rejects_reused_key_with_different_payload(monkeypatch
         await svc.grant_admin_chests('SenseiUser', 11, 7, 'web:7:request-id')
     db.dojo_daily.update_one.assert_not_awaited()
 
+
+def grant_by_id_service(monkeypatch, user=None, receipt=None):
+    from unittest.mock import MagicMock
+    async def tx(mongo, fn):
+        return await fn('session')
+    monkeypatch.setattr('src.services.dojo_daily_service.transaction', tx)
+    db = SimpleNamespace(
+        users=SimpleNamespace(find_one=AsyncMock(return_value=user)),
+        dojo_daily=SimpleNamespace(update_one=AsyncMock()),
+        dojo_admin_chest_grants=SimpleNamespace(
+            find_one=AsyncMock(return_value=receipt), insert_one=AsyncMock()),
+    )
+    return DojoDailyService(SimpleNamespace(database=db)), db
+
+
+@pytest.mark.asyncio
+async def test_admin_grant_by_reply_id_credits_chests(monkeypatch):
+    svc, db = grant_by_id_service(monkeypatch, user={'id': 77, 'username': 'Example'})
+    result = await svc.grant_admin_chests_by_id(77, 5, 8, '123:456')
+    assert result['user_id'] == 77 and result['admin_id'] == 8
+    assert result['amount'] == 5 and result['username'] == 'Example'
+    db.dojo_daily.update_one.assert_awaited_once_with(
+        {'_id': 77}, {'$inc': {'chests': 5}}, upsert=True, session='session')
+    db.dojo_admin_chest_grants.insert_one.assert_awaited_once_with(result, session='session')
+
+
+@pytest.mark.asyncio
+async def test_admin_grant_by_reply_id_replay_is_idempotent(monkeypatch):
+    receipt = {'_id': '123:456', 'user_id': 77, 'admin_id': 8, 'amount': 5, 'username': 'Example'}
+    svc, db = grant_by_id_service(monkeypatch, receipt=receipt)
+    assert await svc.grant_admin_chests_by_id(77, 5, 8, '123:456') == receipt
+    db.dojo_daily.update_one.assert_not_awaited()
+    db.dojo_admin_chest_grants.insert_one.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_admin_grant_by_reply_id_rejects_reused_key(monkeypatch):
+    receipt = {'_id': '123:456', 'user_id': 78, 'admin_id': 8, 'amount': 5, 'username': 'Example'}
+    svc, db = grant_by_id_service(monkeypatch, receipt=receipt)
+    with pytest.raises(GameError, match='уже использован'):
+        await svc.grant_admin_chests_by_id(77, 5, 8, '123:456')
+    db.dojo_daily.update_one.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_admin_grant_by_reply_id_requires_registered_user(monkeypatch):
+    svc, db = grant_by_id_service(monkeypatch, user=None)
+    with pytest.raises(GameError, match='не найден'):
+        await svc.grant_admin_chests_by_id(77, 5, 8, '123:456')
+    db.dojo_daily.update_one.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('user_id,amount', [(77, 0), (77, 10001), ('77', 5), (77, True)])
+async def test_admin_grant_by_reply_id_rejects_invalid_input(monkeypatch, user_id, amount):
+    svc, db = grant_by_id_service(monkeypatch)
+    with pytest.raises(GameError):
+        await svc.grant_admin_chests_by_id(user_id, amount, 8, '123:456')
+    db.users.find_one.assert_not_awaited()
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('roll,second,kind,amount', [
     (0, 0, 'gram', 1), (9_999, 2, 'gram', 3),
