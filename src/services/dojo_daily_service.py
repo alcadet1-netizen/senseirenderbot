@@ -89,12 +89,16 @@ class DojoDailyService:
     async def open_chest(self, uid, request_id):
         now = datetime.now(timezone.utc)
         today = now.date().isoformat()
-        # Fixed, public probabilities, independent of balance and streak.
+        # Fixed, public probabilities per 1,000,000 rolls, independent of
+        # balance and streak: 1.5% small GRAM, 1.5% big GRAM, 7% chests
+        # (+1/+2/+3), 0.0001% rare pool (gift or big GRAM), the rest Coin.
         roll = secrets.randbelow(1_000_000)
-        if roll < 10_000:
+        if roll < 15_000:
             prize = ('gram', 1 + secrets.randbelow(3))
-        elif roll < 60_000:
-            prize = ('chest', 2)
+        elif roll < 30_000:
+            prize = ('gram', (1 + secrets.randbelow(3)) * 100)
+        elif roll < 100_000:
+            prize = ('chest', 1 + secrets.randbelow(3))
         elif roll == 999_999:
             slot = secrets.randbelow(4)
             prize = ('gift', 1) if slot == 3 else ('gram', (slot + 1) * 100)

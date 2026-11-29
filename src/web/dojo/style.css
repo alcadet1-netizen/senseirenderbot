@@ -4828,12 +4828,30 @@ button:focus-visible {
 @keyframes chest-celebrate { 35% { transform: translateY(-9px) scale(1.08); } }
 @keyframes chest-spark-pop { from { opacity: 0; transform: scale(.3); } 40% { opacity: 1; transform: scale(1.6); } to { opacity: .7; transform: scale(1); } }
 @keyframes chest-reveal { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+/* Speed blur lives on the small viewport, not the wide tape: the fast half of
+   the spin gets a soft trail and fades out before the final approach. */
+.chest-reel { transition: filter .4s ease; }
+.chest-reel.is-racing { filter: blur(1.6px); }
+/* Lock-in flourish once the winner settles under the pointer. */
+.chest-pointer.is-flash { animation: chest-pointer-flash .6s ease-out; }
+@keyframes chest-pointer-flash {
+  35% { transform: translateX(-50%) scale(1.6); filter: drop-shadow(0 0 14px #8dffc0) brightness(1.7); }
+}
+.reel-prize.is-winner { animation: chest-prize-lock .55s cubic-bezier(.2,.85,.3,1.35); }
+@keyframes chest-prize-lock {
+  40% { transform: scale(1.12); }
+  70% { transform: scale(.98); }
+}
 @media all {
   html.motion-reduced .is-opening .chest-art,
   html.motion-reduced .is-opening .chest-glow,
   html.motion-reduced .is-win .chest-art,
   html.motion-reduced .is-win .chest-spark,
   html.motion-reduced .chest-result:not(:empty) { animation: none; }
+  html.motion-reduced .chest-reel { transition: none; }
+  html.motion-reduced .chest-reel.is-racing { filter: none; }
+  html.motion-reduced .chest-pointer.is-flash,
+  html.motion-reduced .reel-prize.is-winner { animation: none; }
   html.motion-reduced .chest-reel-track { transition: none !important; }
 }
 

@@ -385,6 +385,9 @@ async def test_daily_and_chest_interface_describes_live_prizes():
     assert 'prefers-reduced-motion: reduce' in js
     chest_handler = js.split('$("chest-spin").addEventListener', 1)[1]
     assert chest_handler.index('await animateChest(data.prize)') < chest_handler.index('sessionStorage.removeItem(key)')
+    # Varied tape and endings: near-miss gift, shuffled cells, speed blur.
+    assert 'nearMissGift' in js and 'track.children[23]' in js and 'is-racing' in js
+    assert 'rollback' in js and 'creep' in js and 'bounce' in js
 
 
 @pytest.mark.asyncio
@@ -454,9 +457,10 @@ async def test_bonus_menu_and_rare_rewards():
     assert '{kind: "GIFT", value: "NFT"}' in js
     assert 'НЕ ВЫПАДАЕТ' not in js and 'НЕ ВЫПАДАЕТ' not in html
     assert 'kind === "GRAM" ? " is-gram"' in js
-    assert 'kind === "GRAM" ? "GRAM" : kind === "CHEST"' in js
+    assert 'function reelCellLabel(kind, value)' in js
+    assert 'value === "1" ? "СУНДУК" : "СУНДУКА"' in js
     assert '<small>GRAM</small>' in html
-    assert 'const kind = chosen ? prize.kind.toUpperCase()' in js
+    assert 'const kind = prize.kind.toUpperCase()' in js
     assert 'closeBonus();' in js and 'aria-expanded' in js
 
 
