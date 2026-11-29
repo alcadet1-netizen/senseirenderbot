@@ -3634,10 +3634,11 @@
     return "SENSEI COIN";
   }
   // Four endings, re-rolled on every open: a clean stop, a creep back from a
-  // slight overshoot, a dwell on the NEXT cell followed by a rollback, and a
-  // small elastic bounce. When the gift sits right after the centre the tape
-  // always plays the rollback, so the classic "almost NFT" moment happens from
-  // time to time instead of on every spin.
+  // slight overshoot, a pause at the NEXT cell's border followed by a rollback
+  // (the tape never scrolls onto that cell), and a small elastic bounce. When
+  // the gift sits right after the centre the tape always plays the border
+  // rollback, so the classic "almost NFT" moment happens from time to time
+  // instead of on every spin.
   function reelEnding(nextIsGift) {
     if (nextIsGift) return "rollback";
     const roll = Math.random();
@@ -3714,11 +3715,13 @@
       const final = distance;
       let frames;
       if (profile === "rollback") {
-        const next = distance + pitch;
+        // Touch the NEXT cell's border only — the pointer stops just short of
+        // its sector and never scrolls onto it.
+        const border = distance + pitch - target.offsetWidth / 2;
         frames = [
           {transform: scroll(startX), offset: 0, easing: "cubic-bezier(.34,.04,.2,1)"},
-          {transform: scroll(next), offset: arrive, easing: "cubic-bezier(.35,.6,.45,1)"},
-          {transform: scroll(next), offset: release, easing: "cubic-bezier(.4,.7,.5,1)"},
+          {transform: scroll(border), offset: arrive, easing: "cubic-bezier(.35,.6,.45,1)"},
+          {transform: scroll(border), offset: release, easing: "cubic-bezier(.4,.7,.5,1)"},
           {transform: scroll(final), offset: 1},
         ];
       } else if (profile === "creep") {
