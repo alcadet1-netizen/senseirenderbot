@@ -3732,7 +3732,7 @@ button:focus-visible {
 }
 
 .boot-status {
-  margin: 0 0 clamp(30px, 4.8vh, 42px);
+  margin: 0 0 clamp(26px, 4.2vh, 36px);
   padding-left: 0.42em;
   color: #ddffea;
   font-size: clamp(9px, 2.3vw, 12px);
@@ -3805,12 +3805,22 @@ button:focus-visible {
 .boot-hog {
   position: absolute;
   bottom: calc(100% - 2px);
-  left: clamp(17px, var(--boot-progress, 0%), calc(100% - 17px));
-  width: clamp(32px, 9vw, 42px);
+  left: clamp(15px, var(--boot-progress, 0%), calc(100% - 15px));
+  width: clamp(26px, 7vw, 32px);
   translate: -50% 0;
   filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.55));
-  animation: hog-run 0.28s ease-in-out infinite alternate;
+  animation: hog-run var(--hog-step, 0.28s) ease-in-out infinite alternate;
   pointer-events: none;
+}
+
+/* Resting pose while the bar waits: legs pause, only a slow breath. */
+.boot-hog.is-idle {
+  animation-duration: 1.5s;
+}
+
+.boot-hog.is-idle .hog-leg-a,
+.boot-hog.is-idle .hog-leg-b {
+  animation-play-state: paused;
 }
 
 .boot-hog-svg {
@@ -3822,7 +3832,7 @@ button:focus-visible {
 .boot-hog-svg .hog-leg {
   fill: none;
   stroke: #7a4e26;
-  stroke-width: 4.5;
+  stroke-width: 5;
   stroke-linecap: round;
 }
 
@@ -3835,7 +3845,7 @@ button:focus-visible {
 .boot-hog-svg .hog-leg-b {
   transform-box: fill-box;
   transform-origin: top center;
-  animation: hog-step 0.28s ease-in-out infinite alternate;
+  animation: hog-step var(--hog-step, 0.28s) ease-in-out infinite alternate;
 }
 
 .boot-hog-svg .hog-leg-b {
@@ -3868,6 +3878,10 @@ button:focus-visible {
 
 .boot-hog-svg .hog-eye-hi {
   fill: #fff;
+}
+
+.boot-hog-svg .hog-eye-hi2 {
+  fill: rgba(255, 255, 255, 0.85);
 }
 
 .boot-hog-svg .hog-nose {

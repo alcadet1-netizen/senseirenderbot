@@ -85,11 +85,13 @@ async def test_miner_has_boot_screen():
     assert 'role="progressbar"' in html
     assert '.boot-puff' in css and '.boot-spark' in css
     assert '.boot-aura' in css and '.boot-hog' in css and '.boot-mote' in css
+    assert '.boot-hog.is-idle' in css
     assert '@keyframes boot-smoke-drift' in css
     assert '.boot.is-done' in css
     assert 'prefers-reduced-motion' in css
     assert 'function seedBoot' in js
     assert '--boot-progress' in js and 'boot-mote' in js
+    assert '--hog-step' in js and 'is-idle' in js
     assert 'function bootSetGoal' in js
     assert 'refresh().finally(' in js and '9000' in js
     assert '"ЗАГРУЗКА…": "LOADING…"' in js
