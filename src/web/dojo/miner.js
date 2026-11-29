@@ -3686,7 +3686,7 @@
     for (const entry of tape) {
       const cell = document.createElement("div");
       const kind = entry.kind;
-      cell.className = `reel-prize${entry.chosen ? " is-selected" : ""}${kind === "GRAM" ? " is-gram" : ""}${kind === "GIFT" ? " is-gift" : ""}`;
+      cell.className = `reel-prize${entry.chosen ? " is-selected" : ""}${kind === "GRAM" ? " is-gram" : ""}${kind === "CHEST" ? " is-chest" : ""}${kind === "GIFT" ? " is-gift" : ""}`;
       const icon = document.createElement("span"); icon.className = "reel-prize-icon";
       icon.textContent = kind === "CHEST" ? "▣" : kind === "GRAM" || kind === "GIFT" ? "✦" : "◈";
       const number = document.createElement("strong"); number.textContent = entry.value;

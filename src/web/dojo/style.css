@@ -4709,7 +4709,7 @@ button:focus-visible {
 .daily-schedule b { display:block; margin-top:4px; color:#edfff5; }
 .daily-card .sheet-done { margin-top:10px; }
 .daily-card .sheet-done:disabled { opacity:.45; cursor:not-allowed; }
-.chest-reel { text-align:center; border:1px solid #70e5a0; border-radius:12px; padding:18px; color:#dcffe8; background:#102d1d; font-weight:800; }
+.chest-reel { text-align:center; color:#dcffe8; font-weight:800; }
 .chest-reel.spinning { animation: chest-pulse .7s ease-in-out; }
 @keyframes chest-pulse { 50% { opacity:.35; transform:scale(.97); } }
 @media all {
@@ -4768,29 +4768,75 @@ button:focus-visible {
 .is-opening .chest-glow { animation: chest-glow-pulse .8s ease-in-out infinite alternate; }
 .is-win .chest-art { animation: chest-celebrate .7s ease-out both; }
 .is-win .chest-spark { animation: chest-spark-pop .9s ease-out both; }
-.chest-reel-wrap { position: relative; padding-top: 10px; }
+.chest-reel-wrap { position: relative; padding-top: 12px; }
+/* Neon win-line beam pointing at the stop marker. */
+.chest-reel-wrap::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  top: 19px;
+  bottom: 4px;
+  width: 2px;
+  transform: translateX(-50%);
+  background: linear-gradient(180deg, transparent, rgba(141, 255, 192, .8) 24%, rgba(141, 255, 192, .8) 76%, transparent);
+  box-shadow: 0 0 9px rgba(43, 255, 138, .9);
+  pointer-events: none;
+  animation: chest-beam-pulse 2.4s ease-in-out infinite;
+}
+@keyframes chest-beam-pulse { 50% { opacity: .45; } }
+/* Gem marker: a rotated diamond whose tip touches the tape. */
 .chest-pointer {
   position: absolute;
-  z-index: 2;
+  z-index: 3;
   left: 50%;
   top: 2px;
-  transform: translateX(-50%);
-  width: 0;
-  height: 0;
-  border-left: 8px solid transparent;
-  border-right: 8px solid transparent;
-  border-top: 12px solid #a8ffd0;
-  filter: drop-shadow(0 0 6px #40ff98);
+  width: 15px;
+  height: 15px;
+  transform: translateX(-50%) rotate(45deg);
+  border: 1.5px solid #f2fff7;
+  border-radius: 4px;
+  background: linear-gradient(135deg, #ffffff 6%, #9dffc9 46%, #17b965 100%);
+  box-shadow: 0 0 10px #8dffc0, 0 0 24px rgba(43, 255, 138, .65), inset 0 0 6px rgba(255, 255, 255, .95);
 }
 .chest-reel {
   position: relative;
   overflow: hidden;
   padding: 0;
   height: 100px;
-  border: 1px solid #64ce8c;
-  border-radius: 14px;
-  background: linear-gradient(180deg, #031109, #0c2819 50%, #04140b);
-  box-shadow: inset 0 0 22px #000c, 0 0 18px #2bff8a22;
+  border: 1px solid rgba(43, 255, 138, .55);
+  border-radius: 16px;
+  transition: filter .4s ease;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .05), transparent 18%),
+    radial-gradient(130% 90% at 50% -30%, rgba(43, 255, 138, .2), transparent 55%),
+    linear-gradient(180deg, #020d07, #0a2314 55%, #03100a);
+  box-shadow:
+    inset 0 0 0 1px rgba(141, 255, 192, .12),
+    inset 0 0 26px rgba(0, 0, 0, .85),
+    inset 0 1px 0 rgba(255, 255, 255, .12),
+    0 6px 24px rgba(0, 0, 0, .55),
+    0 0 22px rgba(43, 255, 138, .3);
+}
+/* Lit marquee rails over the tape; they only chase while it spins. */
+.chest-reel::before {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle at 4px 4px, #ffd97a 1.6px, rgba(255, 217, 122, 0) 2.4px),
+    radial-gradient(circle at 4px 4px, #ffd97a 1.6px, rgba(255, 217, 122, 0) 2.4px),
+    linear-gradient(90deg, rgba(2, 13, 7, .92), transparent 13%, transparent 87%, rgba(2, 13, 7, .92));
+  background-size: 14px 8px, 14px 8px, 100% 100%;
+  background-position: 0 3px, 0 calc(100% - 3px), 0 0;
+  background-repeat: repeat-x, repeat-x, no-repeat;
+  animation: chest-rail-chase 1.6s linear infinite paused;
+}
+.chest-reel.spinning::before { animation-play-state: running; }
+@keyframes chest-rail-chase {
+  to { background-position: -14px 3px, -14px calc(100% - 3px), 0 0; }
 }
 .chest-placeholder { display: grid; place-items: center; height: 100%; color: #a2d4b2; font-size: 11px; letter-spacing: 1px; }
 .chest-reel-track {
@@ -4805,42 +4851,108 @@ button:focus-visible {
   will-change: transform;
 }
 .reel-prize {
+  --reel-accent: #ffd97a;
+  --reel-tint: rgba(255, 217, 122, .16);
+  position: relative;
   display: grid;
   place-content: center;
-  gap: 1px;
+  gap: 2px;
   flex: 0 0 104px;
   width: 104px;
   height: 84px;
-  border: 1px solid #3a8457;
-  border-radius: 10px;
-  background: linear-gradient(145deg, #164b2e, #06180e);
-  color: #eafff2;
+  border: 1px solid rgba(255, 217, 122, .4);
+  border-radius: 12px;
+  overflow: hidden;
+  color: var(--reel-accent);
   text-align: center;
+  background:
+    linear-gradient(165deg, rgba(255, 255, 255, .1), rgba(255, 255, 255, .015) 42%, rgba(0, 0, 0, .42)),
+    linear-gradient(180deg, var(--reel-tint), rgba(0, 0, 0, .38));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .18),
+    inset 0 -16px 24px rgba(0, 0, 0, .45),
+    0 6px 14px rgba(0, 0, 0, .5);
 }
-.reel-prize-icon { color: #9effbd; font-size: 22px; line-height: 1; text-shadow: 0 0 10px #4eff95; }
-.reel-prize strong { font-size: 15px; line-height: 1.2; }
-.reel-prize small { font-size: 8px; letter-spacing: .5px; color: #95caa9; }
-.reel-prize.is-gram { border-color: #b8ffe1; background: linear-gradient(145deg, #2b7651, #0b291a); }
-.reel-prize.is-winner { border-color: #d5ffe5; box-shadow: inset 0 0 20px #49ff9840, 0 0 14px #70ffa766; }
+/* Gloss sweep baked into every chip. */
+.reel-prize::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(118deg, transparent 26%, rgba(255, 255, 255, .14) 42%, rgba(255, 255, 255, .02) 52%, transparent 64%);
+  pointer-events: none;
+}
+/* Accent underline in the chip's own colour. */
+.reel-prize::after {
+  content: "";
+  position: absolute;
+  left: 20%;
+  right: 20%;
+  bottom: 6px;
+  height: 3px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, transparent, currentColor, transparent);
+  opacity: .7;
+  pointer-events: none;
+}
+.reel-prize-icon {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: 0 auto;
+  border: 1px solid currentColor;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .07);
+  box-shadow: 0 0 8px currentColor, inset 0 0 8px rgba(255, 255, 255, .12);
+  font-size: 14px;
+  line-height: 1;
+}
+.reel-prize strong {
+  position: relative;
+  z-index: 1;
+  font-family: "DSEG7 Classic", "Unbounded", monospace;
+  font-size: 14px;
+  letter-spacing: .5px;
+  line-height: 1.2;
+  color: currentColor;
+  text-shadow: 0 0 8px currentColor, 0 1px 0 rgba(0, 0, 0, .85);
+}
+.reel-prize small {
+  position: relative;
+  z-index: 1;
+  font-size: 7.5px;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, .55);
+}
+.reel-prize.is-gram { --reel-accent: #7fe6ff; --reel-tint: rgba(127, 230, 255, .2); border-color: rgba(127, 230, 255, .5); }
+.reel-prize.is-chest { --reel-accent: #d2a8ff; --reel-tint: rgba(210, 168, 255, .22); border-color: rgba(210, 168, 255, .5); }
+.reel-prize.is-gift { --reel-accent: #ff9de4; --reel-tint: rgba(255, 122, 217, .22); border-color: rgba(255, 122, 217, .55); color: #ffe9fa; }
+.reel-prize.is-selected {
+  border-color: #eafff3;
+  box-shadow: inset 0 0 18px rgba(73, 255, 152, .35), 0 0 16px rgba(112, 255, 167, .55), 0 0 0 1px rgba(255, 255, 255, .35);
+}
+.reel-prize.is-winner {
+  border-color: #d5ffe5;
+  box-shadow: inset 0 0 20px rgba(73, 255, 152, .4), 0 0 18px rgba(112, 255, 167, .7), 0 0 0 1px rgba(255, 255, 255, .55);
+  animation: chest-prize-lock .55s cubic-bezier(.2, .85, .3, 1.35), chest-winner-hue 3.2s linear infinite;
+}
 .chest-result:not(:empty) { text-align: center; animation: chest-reveal .5s ease-out both; }
 @keyframes chest-shake { from { transform: rotate(-3deg); } to { transform: rotate(3deg); } }
 @keyframes chest-glow-pulse { from { transform: scale(.85); opacity: .65; } to { transform: scale(1.3); opacity: 1; } }
 @keyframes chest-celebrate { 35% { transform: translateY(-9px) scale(1.08); } }
 @keyframes chest-spark-pop { from { opacity: 0; transform: scale(.3); } 40% { opacity: 1; transform: scale(1.6); } to { opacity: .7; transform: scale(1); } }
 @keyframes chest-reveal { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes chest-winner-hue { to { filter: hue-rotate(360deg); } }
 /* Speed blur lives on the small viewport, not the wide tape: the fast half of
    the spin gets a soft trail and fades out before the final approach. */
-.chest-reel { transition: filter .4s ease; }
 .chest-reel.is-racing { filter: blur(1.6px); }
 /* Lock-in flourish once the winner settles under the pointer. */
 .chest-pointer.is-flash { animation: chest-pointer-flash .6s ease-out; }
 @keyframes chest-pointer-flash {
-  35% { transform: translateX(-50%) scale(1.6); filter: drop-shadow(0 0 14px #8dffc0) brightness(1.7); }
-}
-.reel-prize.is-winner { animation: chest-prize-lock .55s cubic-bezier(.2,.85,.3,1.35); }
-@keyframes chest-prize-lock {
-  40% { transform: scale(1.12); }
-  70% { transform: scale(.98); }
+  35% { transform: translateX(-50%) rotate(45deg) scale(1.55); filter: brightness(1.7); box-shadow: 0 0 16px #8dffc0, 0 0 36px rgba(43, 255, 138, .95), inset 0 0 8px #fff; }
 }
 @media all {
   html.motion-reduced .is-opening .chest-art,
@@ -4849,7 +4961,9 @@ button:focus-visible {
   html.motion-reduced .is-win .chest-spark,
   html.motion-reduced .chest-result:not(:empty) { animation: none; }
   html.motion-reduced .chest-reel { transition: none; }
+  html.motion-reduced .chest-reel::before { animation: none; }
   html.motion-reduced .chest-reel.is-racing { filter: none; }
+  html.motion-reduced .chest-reel-wrap::after { animation: none; }
   html.motion-reduced .chest-pointer.is-flash,
   html.motion-reduced .reel-prize.is-winner { animation: none; }
   html.motion-reduced .chest-reel-track { transition: none !important; }
@@ -4938,9 +5052,9 @@ button:focus-visible {
 #chest-sheet .chest-reel { height: clamp(65px, 12vh, 100px); }
 #chest-sheet .reel-prize { height: clamp(52px, 10vh, 84px); }
 #chest-sheet .chest-reel-track span { min-width: 0; }
-.chest-prizes { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; }
-.chest-prizes span, .chest-prizes small { padding: 3px 5px; border-radius: 5px; background: #153b26; color: #c5ffda; font-size: clamp(8px, 1.4vh, 10px); }
-.chest-prizes small { background: transparent; color: #8fb49e; }
+.chest-prizes { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.chest-prizes span { padding: 3px 8px; border: 1px solid rgba(43, 255, 138, .4); border-radius: 999px; background: linear-gradient(160deg, rgba(43, 255, 138, .16), rgba(43, 255, 138, .05)); color: #c5ffda; font-size: clamp(8px, 1.4vh, 10px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 0 8px rgba(43, 255, 138, .2); }
+.chest-prizes small { padding: 3px 2px; background: transparent; color: #8fb49e; letter-spacing: .6px; }
 #chest-sheet #gram-info { font-size: clamp(9px, 1.5vh, 11px); line-height: 1.25; }
 #chest-sheet .sheet-done { margin: 0; padding: clamp(8px, 1.6vh, 14px); letter-spacing: 1px; font-size: clamp(10px, 1.6vh, 12px); }
 @media (max-height: 520px) {
@@ -5488,8 +5602,6 @@ html.motion-reduced .chain-panel.is-live .chain-ecg path {
 @media (max-width: 420px) and (min-height: 641px) {
   .timer-digits { font-size: min(6.5vw, 26px); }
 }
-
-.reel-prize.is-gift { border-color: #e1bdff; background: linear-gradient(145deg, #5a367c, #24192e); color: #fff1ff; }
 
 #session-ended { max-width: min(85vw, 25rem); background: #092319; color: #ecfff4; border: 1px solid #69c995; border-radius: 14px; padding: 1.4rem; margin: auto; }
 #session-ended::backdrop { background: rgba(2, 10, 6, .86); }
