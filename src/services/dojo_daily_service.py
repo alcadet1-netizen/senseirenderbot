@@ -90,18 +90,14 @@ class DojoDailyService:
         now = datetime.now(timezone.utc)
         today = now.date().isoformat()
         # Fixed, public probabilities per 1,000,000 rolls, independent of
-        # balance and streak: 1.5% small GRAM, 1.5% big GRAM, 7% chests
-        # (+1/+2/+3), 0.0001% rare pool (gift or big GRAM), the rest Coin.
+        # balance and streak: 1% small GRAM (0.01-0.03), 7% chests
+        # (+1/+2/+3), the rest Coin. The rare pool and 1-3 GRAM payouts
+        # are disabled (0%).
         roll = secrets.randbelow(1_000_000)
-        if roll < 15_000:
+        if roll < 10_000:
             prize = ('gram', 1 + secrets.randbelow(3))
-        elif roll < 30_000:
-            prize = ('gram', (1 + secrets.randbelow(3)) * 100)
-        elif roll < 100_000:
+        elif roll < 80_000:
             prize = ('chest', 1 + secrets.randbelow(3))
-        elif roll == 999_999:
-            slot = secrets.randbelow(4)
-            prize = ('gift', 1) if slot == 3 else ('gram', (slot + 1) * 100)
         else:
             prize = ('coin', (100, 200, 300, 400, 500)[secrets.randbelow(5)])
         async def work(session):
