@@ -3617,6 +3617,32 @@
     catch (error) { showToast(error.message, true); }
     finally { dailyBusy = false; }
   });
+  // Decorative tape pool; the single GIFT cell is placed explicitly per spin.
+  const REEL_POOL = [
+    {kind: "COIN", value: "100"}, {kind: "COIN", value: "200"},
+    {kind: "COIN", value: "300"}, {kind: "COIN", value: "400"},
+    {kind: "COIN", value: "500"}, {kind: "GRAM", value: "0.01"},
+    {kind: "GRAM", value: "0.02"}, {kind: "GRAM", value: "0.03"},
+    {kind: "GRAM", value: "1"}, {kind: "GRAM", value: "2"},
+    {kind: "GRAM", value: "3"}, {kind: "CHEST", value: "1"},
+    {kind: "CHEST", value: "2"}, {kind: "CHEST", value: "3"},
+  ];
+  function reelCellLabel(kind, value) {
+    if (kind === "GIFT") return "ПОДАРОК";
+    if (kind === "GRAM") return "GRAM";
+    if (kind === "CHEST") return value === "1" ? "СУНДУК" : "СУНДУКА";
+    return "SENSEI COIN";
+  }
+  // Four endings, re-rolled on every open: a clean stop, a creep back from a
+  // slight overshoot, a dwell on the NEXT cell followed by a rollback, and a
+  // small elastic bounce. When the gift sits right after the centre the tape
+  // always plays the rollback, so the classic "almost NFT" moment happens from
+  // time to time instead of on every spin.
+  function reelEnding(nextIsGift) {
+    if (nextIsGift) return "rollback";
+    const roll = Math.random();
+    return roll < 0.30 ? "clean" : roll < 0.56 ? "creep" : roll < 0.80 ? "rollback" : "bounce";
+  }
   async function animateChest(prize) {
     const reel = $("chest-reel");
     const scene = $("chest-scene");
@@ -3624,45 +3650,99 @@
     const isGram = prize.kind === "gram";
     const isChest = prize.kind === "chest";
     const amount = isGram ? (prize.amount / 100).toFixed(2) : String(prize.amount);
-    const winner = prize.kind === "gift" ? "коллекционный подарок Telegram · заявка сохранена, администратор передаст вручную" : isGram ? `${amount} виртуальных GRAM` : isChest ? `${amount} сундука` : `${amount} Coin`;
+    const chestWord = Number(amount) === 1 ? "сундук" : "сундука";
+    const winner = prize.kind === "gift" ? "коллекционный подарок Telegram · заявка сохранена, администратор передаст вручную" : isGram ? `${amount} виртуальных GRAM` : isChest ? `${amount} ${chestWord}` : `${amount} Coin`;
     result.textContent = "";
     scene.classList.remove("is-win");
     scene.classList.add("is-opening");
     reel.replaceChildren();
     const track = document.createElement("div");
     track.className = "chest-reel-track";
-    const prizes = [
-      {kind: "COIN", value: "100"}, {kind: "COIN", value: "200"},
-      {kind: "COIN", value: "300"}, {kind: "COIN", value: "400"},
-      {kind: "COIN", value: "500"}, {kind: "GRAM", value: "0.01"},
-      {kind: "GRAM", value: "0.02"}, {kind: "GRAM", value: "0.03"},
-      {kind: "GRAM", value: "1"}, {kind: "GRAM", value: "2"},
-      {kind: "GRAM", value: "3"},
-      {kind: "CHEST", value: "2"},
-      {kind: "GIFT", value: "NFT"},
-    ];
-    // The centre cell always displays the server receipt; other cells are decorative.
-    for (let i = 0; i < 25; i++) {
+    // Fresh tape every spin: 26-30 cells, shuffled, never the same neighbour.
+    const total = 26 + Math.floor(Math.random() * 5);
+    const nearMissGift = Math.random() < 0.18;
+    let giftIndex = nearMissGift ? 23 : -1;
+    if (giftIndex < 0) {
+      do { giftIndex = Math.floor(Math.random() * total); }
+      while (giftIndex === 22 || Math.abs(giftIndex - 22) <= 1);
+    }
+    const tape = [];
+    for (let i = 0; i < total; i++) {
+      if (i === 22) {
+        // The centre cell always displays the server receipt.
+        const kind = prize.kind.toUpperCase();
+        tape.push({kind, value: kind === "GIFT" ? "NFT" : amount, chosen: true});
+      } else if (i === giftIndex) {
+        tape.push({kind: "GIFT", value: "NFT"});
+      } else {
+        const previous = tape[i - 1];
+        let pick;
+        do { pick = REEL_POOL[Math.floor(Math.random() * REEL_POOL.length)]; }
+        while (previous && previous.kind === pick.kind);
+        tape.push(pick);
+      }
+    }
+    for (const entry of tape) {
       const cell = document.createElement("div");
-      const chosen = i === 22;
-      const decoration = prizes[(i * 5 + 1) % prizes.length];
-      const kind = chosen ? prize.kind.toUpperCase() : decoration.kind;
-      const value = chosen ? (kind === "GIFT" ? "NFT" : amount) : decoration.value;
-      cell.className = `reel-prize${chosen ? " is-selected" : ""}${kind === "GRAM" ? " is-gram" : ""}${kind === "GIFT" ? " is-gift" : ""}`;
+      const kind = entry.kind;
+      cell.className = `reel-prize${entry.chosen ? " is-selected" : ""}${kind === "GRAM" ? " is-gram" : ""}${kind === "GIFT" ? " is-gift" : ""}`;
       const icon = document.createElement("span"); icon.className = "reel-prize-icon";
       icon.textContent = kind === "CHEST" ? "▣" : kind === "GRAM" || kind === "GIFT" ? "✦" : "◈";
-      const number = document.createElement("strong"); number.textContent = value;
+      const number = document.createElement("strong"); number.textContent = entry.value;
       const label = document.createElement("small");
-      label.textContent = kind === "GIFT" ? "ПОДАРОК" : kind === "GRAM" ? "GRAM" : kind === "CHEST" ? "СУНДУКА" : "SENSEI COIN";
+      label.textContent = reelCellLabel(kind, entry.value);
       cell.append(icon, number, label);
       track.appendChild(cell);
     }
     reel.appendChild(track);
-    const target = track.children[22];
+    const target = track.children[22]; // WINNER: centre cell with the receipt
     // Align the exact server-selected result beneath the fixed centre marker.
     const distance = target.offsetLeft + target.offsetWidth / 2 - reel.clientWidth / 2;
+    const pitch = track.children[23]
+      ? track.children[23].offsetLeft - track.children[22].offsetLeft
+      : target.offsetWidth + 8;
     const reduced = motionReduced();
-    if (!reduced && !$("chest-sheet").hidden && distance > 0) {
+    if (!reduced && typeof track.animate === "function" && !$("chest-sheet").hidden && distance > 0) {
+      // Random runway: some spins start a few cells into the tape.
+      const startX = distance > pitch * 2
+        ? Math.min(distance - pitch, Math.floor(Math.random() * 5) * pitch) : 0;
+      const duration = 4200 + Math.round(Math.random() * 900);
+      const profile = reelEnding(Boolean(tape[23] && tape[23].kind === "GIFT"));
+      const scroll = px => `translateX(${-px}px)`;
+      const arrive = 0.74 + Math.random() * 0.05;
+      const release = Math.min(0.94, arrive + 0.07 + Math.random() * 0.05);
+      const final = distance;
+      let frames;
+      if (profile === "rollback") {
+        const next = distance + pitch;
+        frames = [
+          {transform: scroll(startX), offset: 0, easing: "cubic-bezier(.34,.04,.2,1)"},
+          {transform: scroll(next), offset: arrive, easing: "cubic-bezier(.35,.6,.45,1)"},
+          {transform: scroll(next), offset: release, easing: "cubic-bezier(.4,.7,.5,1)"},
+          {transform: scroll(final), offset: 1},
+        ];
+      } else if (profile === "creep") {
+        const over = distance + pitch * (0.25 + Math.random() * 0.2);
+        frames = [
+          {transform: scroll(startX), offset: 0, easing: "cubic-bezier(.4,.03,.22,1)"},
+          {transform: scroll(over), offset: arrive, easing: "cubic-bezier(.45,0,.3,1)"},
+          {transform: scroll(final), offset: 1},
+        ];
+      } else if (profile === "bounce") {
+        const over = distance + pitch * (0.1 + Math.random() * 0.08);
+        frames = [
+          {transform: scroll(startX), offset: 0, easing: "cubic-bezier(.32,.05,.2,1)"},
+          {transform: scroll(over), offset: arrive, easing: "cubic-bezier(.3,.75,.4,1)"},
+          {transform: scroll(final - pitch * 0.04), offset: release, easing: "cubic-bezier(.4,.6,.45,1)"},
+          {transform: scroll(final), offset: 1},
+        ];
+      } else {
+        frames = [
+          {transform: scroll(startX), offset: 0, easing: "cubic-bezier(.32,.08,.24,1)"},
+          {transform: scroll(final), offset: 1},
+        ];
+      }
+      track.style.transform = scroll(startX);
       let scaling = true;
       const magnify = () => {
         if (!scaling) return;
@@ -3675,18 +3755,32 @@
         requestAnimationFrame(magnify);
       };
       requestAnimationFrame(magnify);
-      await new Promise(resolve => {
-        requestAnimationFrame(() => {
-          track.style.transition = "transform 4.4s cubic-bezier(.12,.68,.10,1)";
-          track.style.transform = `translateX(${-distance}px)`;
-        });
-        setTimeout(resolve, 4500);
-      });
-      scaling = false;
+      reel.classList.add("spinning");
+      reel.classList.add("is-racing");
+      const race = setTimeout(() => reel.classList.remove("is-racing"), Math.round(duration * 0.55));
+      try {
+        const animation = track.animate(frames, {duration, fill: "forwards"});
+        await animation.finished;
+        animation.cancel();
+      } finally {
+        clearTimeout(race);
+        scaling = false;
+        reel.classList.remove("is-racing");
+        reel.classList.remove("spinning");
+        for (const cell of track.children) cell.style.scale = "";
+        // Keep the exact landing inline so a resize can re-align the winner.
+        track.style.transform = scroll(final);
+      }
     } else {
       track.style.transform = `translateX(${-Math.max(0, distance)}px)`;
     }
     target.classList.add("is-winner");
+    const pointer = document.querySelector(".chest-pointer");
+    if (pointer && !reduced) {
+      pointer.classList.remove("is-flash");
+      void pointer.offsetWidth;
+      pointer.classList.add("is-flash");
+    }
     scene.classList.remove("is-opening");
     scene.classList.add("is-win");
     result.textContent = `Твоя награда: ${winner}`;

@@ -148,7 +148,9 @@ async def test_admin_grant_rejects_invalid_input(monkeypatch, username, amount):
 async def test_two_chests_are_credited_in_same_receipt(monkeypatch, free, starting, expected):
     today = datetime.now(timezone.utc).date().isoformat()
     svc, db = service(monkeypatch, {'free_day': None if free else today, 'chests': starting})
-    monkeypatch.setattr('src.services.dojo_daily_service.secrets.randbelow', lambda n: 10_000)
+    # Roll lands in the chest band; the sub-roll picks exactly +2 chests.
+    monkeypatch.setattr('src.services.dojo_daily_service.secrets.randbelow',
+                        lambda n: 30_000 if n == 1_000_000 else 1)
     assert await svc.open_chest(42, 'chest-win-id') == {'kind': 'chest', 'amount': 2}
     assert db.dojo_daily.update_one.call_args.args[1]['$inc']['chests'] == expected
     assert db.dojo_chest_receipts.insert_one.call_args.args[0]['result'] == {'kind': 'chest', 'amount': 2}
@@ -165,9 +167,10 @@ async def test_admin_grant_rejects_reused_key_with_different_payload(monkeypatch
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('roll,second,kind,amount', [
-    (0, 0, 'gram', 1), (9999, 2, 'gram', 3),
-    (10_000, 0, 'chest', 2), (59_999, 0, 'chest', 2),
-    (60_000, 0, 'coin', 100), (999_998, 4, 'coin', 500),
+    (0, 0, 'gram', 1), (14_999, 2, 'gram', 3),
+    (15_000, 0, 'gram', 100), (29_999, 2, 'gram', 300),
+    (30_000, 0, 'chest', 1), (99_999, 2, 'chest', 3),
+    (100_000, 0, 'coin', 100), (999_998, 4, 'coin', 500),
     (999_999, 0, 'gram', 100), (999_999, 1, 'gram', 200),
     (999_999, 2, 'gram', 300), (999_999, 3, 'gift', 1),
 ])
