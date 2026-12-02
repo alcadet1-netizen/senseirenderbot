@@ -7505,7 +7505,7 @@ html.motion-reduced .vs-fighter[data-pose] {
 }
 .holiday * { pointer-events: none; }
 
-/* Falling snow */
+/* Falling snow — fine snowflakes (SVG), GPU-only transform/opacity. */
 .holiday .snow {
   position: absolute;
   inset: 0;
@@ -7517,11 +7517,13 @@ html.motion-reduced .vs-fighter[data-pose] {
   left: var(--x);
   width: var(--size);
   height: var(--size);
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #ffffff, #dff1ff 68%, #c4e2ff);
-  box-shadow: 0 0 5px rgba(210, 235, 255, 0.6);
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Cg%20fill='none'%20stroke='%23eaf4ff'%20stroke-width='2'%20stroke-linecap='round'%3E%3Cpath%20d='M16%203V29M3.5%209.5L28.5%2022.5M3.5%2022.5L28.5%209.5'/%3E%3Cpath%20d='M16%208l-3%202.5M16%208l3%202.5M16%2024l-3-2.5M16%2024l3-2.5'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
   opacity: 0;
   will-change: transform, opacity;
+  filter: drop-shadow(0 0 2px rgba(214, 238, 255, 0.7));
   animation: snow-fall var(--duration) linear var(--delay) infinite;
 }
 @keyframes snow-fall {
@@ -7544,7 +7546,7 @@ html.motion-reduced .vs-fighter[data-pose] {
   }
 }
 
-/* Snowdrifts that accumulate at the bottom */
+/* Snowdrifts that slowly accumulate from nothing at the bottom. */
 .holiday .drifts {
   position: absolute;
   left: 0;
@@ -7554,35 +7556,47 @@ html.motion-reduced .vs-fighter[data-pose] {
 }
 .holiday .drift {
   position: absolute;
-  bottom: -4%;
-  background: linear-gradient(180deg, #ffffff 0%, #eaf6ff 48%, #cfe8ff 100%);
+  bottom: -3%;
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0) 60%),
+    linear-gradient(180deg, #ffffff 0%, #eef6ff 46%, #d4e8ff 82%, #b9d8fb 100%);
   border-radius: 50% 50% 0 0 / 100% 100% 0 0;
-  box-shadow: 0 -2px 16px rgba(180, 222, 255, 0.45);
+  box-shadow: 0 6px 18px rgba(150, 200, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   transform-origin: 50% 100%;
-  transform: scaleY(0.32);
-  animation: drift-grow var(--acc, 160s) linear var(--acc-delay, 0s) forwards;
+  transform: scaleY(0);
+  animation: drift-grow var(--acc, 320s) linear var(--grow-delay, 0s) forwards;
 }
 .holiday .drift::before {
   content: "";
   position: absolute;
-  left: 6%;
-  right: 6%;
-  top: 6%;
-  height: 30%;
+  left: 8%;
+  right: 8%;
+  top: 5%;
+  height: 26%;
   border-radius: 50%;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0));
+}
+.holiday .drift::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 22%;
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+  background: linear-gradient(180deg, rgba(120, 170, 230, 0) 0%, rgba(120, 170, 230, 0.28) 100%);
 }
 @keyframes drift-grow {
-  from { transform: scaleY(0.32); }
+  from { transform: scaleY(0); }
   to { transform: scaleY(1); }
 }
-.holiday .drift.base { left: -2%; right: -2%; width: auto; height: 7vh; --acc-delay: -90s; border-radius: 46% 46% 0 0 / 100% 100% 0 0; }
-.holiday .drift.a { left: -6%; width: 46%; height: 30vh; }
-.holiday .drift.b { left: 27%; width: 40%; height: 19vh; --acc-delay: -34s; }
-.holiday .drift.c { right: -8%; width: 50%; height: 34vh; --acc-delay: -70s; }
-.holiday .drift.d { left: 44%; width: 30%; height: 13vh; --acc-delay: -12s; }
+.holiday .drift.base { left: -2%; right: -2%; width: auto; height: 8vh; --acc: 420s; --grow-delay: 0s; border-radius: 46% 46% 0 0 / 100% 100% 0 0; }
+.holiday .drift.a { left: -7%; width: 48%; height: 30vh; --acc: 320s; --grow-delay: 1.5s; }
+.holiday .drift.b { left: 26%; width: 42%; height: 20vh; --acc: 380s; --grow-delay: 3s; }
+.holiday .drift.c { right: -9%; width: 52%; height: 34vh; --acc: 300s; --grow-delay: 0.8s; }
+.holiday .drift.d { left: 43%; width: 32%; height: 13vh; --acc: 440s; --grow-delay: 4s; }
 
-/* Garland of lights across the top */
+/* Garland of RGB lights across the top. */
 .holiday .garland {
   position: absolute;
   top: 0;
@@ -7601,16 +7615,66 @@ html.motion-reduced .vs-fighter[data-pose] {
   animation: bulb-twinkle var(--tw, 2.4s) ease-in-out var(--delay, 0s) infinite;
 }
 @keyframes bulb-twinkle {
-  0%, 100% { opacity: 0.5; }
+  0%, 100% { opacity: 0.55; }
   50% { opacity: 1; }
 }
 
-/* Reduced motion: keep the scene static, drop the falling and the twinkle. */
+/* Stylish New Year countdown, placed above the "ТВОИ ОЧКИ" caption. */
+.ny-countdown {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 auto 10px;
+  padding: 7px 16px;
+  width: max-content;
+  max-width: 92%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(22, 44, 66, 0.55), rgba(10, 26, 42, 0.5));
+  border: 1px solid rgba(180, 220, 255, 0.35);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.32), inset 0 0 14px rgba(150, 210, 255, 0.18);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  color: #eaf4ff;
+  font-family: "Shantell Sans", "Rubik", system-ui, sans-serif;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-shadow: 0 0 10px rgba(150, 210, 255, 0.55);
+}
+.ny-countdown .ny-flake {
+  color: #bfe3ff;
+  font-size: 16px;
+  line-height: 1;
+  font-variant-emoji: text;
+  filter: drop-shadow(0 0 6px rgba(150, 210, 255, 0.8));
+  animation: ny-spin 9s linear infinite;
+}
+.ny-countdown .ny-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  opacity: 0.82;
+}
+.ny-countdown .ny-time {
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  font-weight: 800;
+  color: #ffffff;
+}
+.ny-countdown.is-newyear {
+  box-shadow: 0 6px 26px rgba(120, 200, 255, 0.5), inset 0 0 18px rgba(150, 210, 255, 0.3);
+}
+.ny-countdown.is-newyear .ny-time { display: none; }
+@keyframes ny-spin { to { transform: rotate(360deg); } }
+
+/* Reduced motion: keep the scene static, drop the falling, twinkle and hue cycle. */
 .motion-reduced .holiday .flake { display: none; }
-.motion-reduced .holiday .garland .bulb { animation: none; opacity: 0.9; }
+.motion-reduced .holiday .garland .bulb { animation: none; opacity: 0.95; }
 .motion-reduced .holiday .drift { animation: none; transform: scaleY(1); }
+.motion-reduced .ny-countdown .ny-flake { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .holiday .flake { display: none; }
-  .holiday .garland .bulb { animation: none; opacity: 0.9; }
+  .holiday .garland .bulb { animation: none; opacity: 0.95; }
   .holiday .drift { animation: none; transform: scaleY(1); }
+  .ny-countdown .ny-flake { animation: none; }
 }
