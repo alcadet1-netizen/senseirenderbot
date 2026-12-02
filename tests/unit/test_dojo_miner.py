@@ -357,14 +357,20 @@ async def test_holiday_mood_is_date_gated_and_served():
         # The page references the script before the main miner bundle.
         html = await (await client.get('/miniapp/dojo')).text()
         assert html.index('/miniapp/dojo/holiday.js') < html.index('/miniapp/dojo/miner.js')
-        # The stylesheet carries the snow, drift and garland styling.
+        # The stylesheet carries the snow, drift, garland and countdown styling.
         css = await (await client.get('/miniapp/dojo/style.css')).text()
         for token in ('.holiday', '.flake', '.drift', '.garland', '.bulb',
+                      '.ny-countdown', 'data:image/svg+xml',
                       '@keyframes snow-fall', '@keyframes drift-grow',
-                      '@keyframes bulb-twinkle'):
+                      '@keyframes bulb-twinkle', '@keyframes ny-spin'):
             assert token in css
-        # Garland rebuilds to the viewport width and respects reduced motion.
+        # Snowflakes are fine SVG shapes; drifts start from nothing and the
+        # garland bulbs are RGB (distinct hues); respects reduced motion.
+        assert "background-image: url(\"data:image/svg+xml" in css
+        assert "transform: scaleY(0)" in css
         assert '.motion-reduced .holiday .flake' in css
+        assert 'buildCountdown' in js and 'До Нового года осталось' in js and 'ny-countdown' in js
+        assert 'hsl(' in js  # each garland bulb gets its own RGB hue
 
 
 

@@ -1,8 +1,9 @@
-// New Year mood for the /dojo interface: falling snow, a draped garland of
-// lights, and snowdrifts that slowly accumulate at the bottom. Everything is
+// New Year mood for the /dojo interface: fine snowflakes, a draped garland of
+// RGB lights, snowdrifts that slowly accumulate from nothing, and a stylish
+// countdown to the New Year above the "ТВОИ ОЧКИ" caption. Everything is
 // date-gated and auto-clears once the winter-holiday season ends, so there is
 // nothing to switch off by hand. Reduced-motion users keep the static scene
-// (drifts + lights) without the falling animation.
+// (drifts + lights + countdown) without the falling animation.
 (() => {
   "use strict";
 
@@ -64,7 +65,6 @@
     wire.setAttribute("d", d);
     svg.appendChild(wire);
 
-    const colors = ["#ff5d6c", "#ffd9a0", "#7ef0a8", "#8ecbff", "#fff4e6"];
     const q = (p0, c, p1, t) => {
       const mt = 1 - t;
       return {
@@ -85,12 +85,14 @@
         bulb.setAttribute("cx", pt.x.toFixed(1));
         bulb.setAttribute("cy", pt.y.toFixed(1));
         bulb.setAttribute("r", rnd(4, 6).toFixed(1));
-        const col = colors[ci++ % colors.length];
-        bulb.style.setProperty("color", col);
+        // Each bulb gets its own vivid RGB hue (full spectrum), so the garland
+        // reads as a multicoloured string of lights; opacity twinkle keeps it alive.
+        bulb.style.setProperty("color", `hsl(${(ci * 53) % 360} 90% 62%)`);
         bulb.setAttribute("fill", "currentColor");
         bulb.style.setProperty("--tw", rnd(1.8, 3.4).toFixed(2) + "s");
         bulb.style.setProperty("--delay", (-rnd(0, 3)).toFixed(2) + "s");
         svg.appendChild(bulb);
+        ci++;
       }
     }
     container.appendChild(svg);
@@ -114,16 +116,65 @@
       const flake = document.createElement("i");
       flake.className = "flake";
       const depth = Math.random();
-      const size = 2 + depth * 7; // closer flakes are bigger
+      const size = 4 + depth * 7; // fine, small snowflakes
       flake.style.setProperty("--x", rnd(0, 100).toFixed(2) + "%");
       flake.style.setProperty("--size", size.toFixed(1) + "px");
-      flake.style.setProperty("--duration", rnd(7, 16).toFixed(2) + "s");
-      flake.style.setProperty("--delay", (-rnd(0, 16)).toFixed(2) + "s");
-      flake.style.setProperty("--sway", (depth < 0.5 ? -1 : 1) * rnd(20, 90).toFixed(0) + "px");
-      flake.style.setProperty("--opacity", (0.5 + depth * 0.45).toFixed(2));
+      flake.style.setProperty("--duration", rnd(8, 17).toFixed(2) + "s");
+      flake.style.setProperty("--delay", (-rnd(0, 17)).toFixed(2) + "s");
+      flake.style.setProperty("--sway", (depth < 0.5 ? -1 : 1) * rnd(18, 80).toFixed(0) + "px");
+      flake.style.setProperty("--opacity", (0.55 + depth * 0.4).toFixed(2));
       snow.appendChild(flake);
     }
     container.appendChild(snow);
+  }
+
+  function formatCountdown(diff) {
+    const s = Math.floor(diff / 1000);
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d} дн ${pad(h)}:${pad(m)}:${pad(sec)}`;
+  }
+
+  function buildCountdown() {
+    if (document.getElementById("ny-countdown")) return;
+    const anchor = document.querySelector(".balance");
+    if (!anchor) return;
+    const el = document.createElement("div");
+    el.className = "ny-countdown";
+    el.id = "ny-countdown";
+    el.setAttribute("aria-live", "polite");
+    el.innerHTML =
+      '<span class="ny-flake">❄</span>' +
+      '<span class="ny-label">До Нового года осталось</span>' +
+      '<span class="ny-time" id="ny-time">—</span>';
+    anchor.parentNode.insertBefore(el, anchor);
+
+    const label = el.querySelector(".ny-label");
+    const time = el.querySelector("#ny-time");
+    const tick = () => {
+      const now = new Date();
+      // Already in the New Year holiday window (Jan 1–14): celebrate.
+      if (now.getMonth() === 0 && now.getDate() <= 14) {
+        el.classList.add("is-newyear");
+        label.textContent = `С Новым ${now.getFullYear()} годом!`;
+        time.textContent = "";
+        return;
+      }
+      const target = new Date(now.getFullYear() + 1, 0, 1, 0, 0, 0, 0);
+      const diff = target - now;
+      if (diff <= 0) {
+        el.classList.add("is-newyear");
+        label.textContent = `С Новым ${now.getFullYear() + 1} годом!`;
+        time.textContent = "";
+        return;
+      }
+      time.textContent = formatCountdown(diff);
+    };
+    tick();
+    setInterval(tick, 1000);
   }
 
   function buildHoliday() {
@@ -136,10 +187,11 @@
     const reduced = motionReduced();
     if (!reduced) {
       const narrow = window.innerWidth < 480;
-      buildSnow(root, narrow ? 34 : 72);
+      buildSnow(root, narrow ? 38 : 78);
     }
     buildGarland(root, Math.max(320, window.innerWidth));
     document.body.appendChild(root);
+    buildCountdown();
   }
 
   function init() {
