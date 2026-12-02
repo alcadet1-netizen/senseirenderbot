@@ -32,6 +32,7 @@ ASSETS = {
     'style.css',
     'miner.js',
     'motion.js',
+    'holiday.js',
     'assets/dojo-arena.jpg',
     'assets/ninja-fighter.jpg',
     'assets/dojo-temple-bg.jpg',
@@ -472,7 +473,7 @@ def setup_dojo(app, container=None):
     app.router.add_get('/miniapp/dojo', page)
     app.router.add_get('/miniapp/dojo/', page)
     app.router.add_get(
-        '/miniapp/dojo/{asset:style\\.css|miner\\.js|motion\\.js}', page)
+        '/miniapp/dojo/{asset:style\\.css|miner\\.js|motion\\.js|holiday\\.js}', page)
     app.router.add_get(
         '/miniapp/dojo/assets/{asset:dojo-arena\\.jpg|ninja-fighter\\.jpg|dojo-temple-bg\\.jpg|ninja-sensei-1\\.png|ninja-sensei-2\\.png|sticker-hero-vs\\.jpg|duel-court\\.webp|sensei\\.webp|loading-hero\\.webp|senseicoin-wordmark\\.svg|unbounded-variable\\.woff2|golos-text-variable\\.woff2|dseg7-classic-regular\\.woff2|rubik-scribble-cyrillic\\.woff2|rubik-scribble-latin\\.woff2|shantell-sans-(?:cyrillic|latin)\\.woff2|boot-katana\\.jpg|sensei-style-(?:400|700)\\.woff2}', page)
     app.router.add_post(

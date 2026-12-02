@@ -43,7 +43,8 @@ async def test_miner_assets_and_csp():
     setup_dojo(app)
     async with TestClient(TestServer(app)) as client:
         for path in ('/miniapp/dojo', '/miniapp/dojo/', '/miniapp/dojo/style.css',
-                     '/miniapp/dojo/miner.js', '/miniapp/dojo/motion.js', '/miniapp/dojo/assets/sensei.webp',
+                     '/miniapp/dojo/miner.js', '/miniapp/dojo/motion.js', '/miniapp/dojo/holiday.js',
+                     '/miniapp/dojo/assets/sensei.webp',
                      '/miniapp/dojo/assets/loading-hero.webp',
                      '/miniapp/dojo/assets/boot-katana.jpg'):
             response = await client.get(path)
@@ -54,6 +55,7 @@ async def test_miner_assets_and_csp():
         html = await page.text()
         assert 'data-tab="referrals"' in html and 'id="view-referrals"' in html
         assert html.index('/miniapp/dojo/motion.js') < html.index('/miniapp/dojo/style.css')
+        assert '/miniapp/dojo/holiday.js' in html
         motion = await client.get('/miniapp/dojo/motion.js')
         assert motion.headers['Cache-Control'] == 'no-store'
         assert 'sensei_dojo_motion' in await motion.text()
@@ -334,6 +336,36 @@ async def test_miner_has_centred_dseg_timer_and_layered_ambient():
         assert layer in css or layer in js
     assert 'function seedAmbient' in js
     assert 'prefers-reduced-motion' in css
+
+
+@pytest.mark.asyncio
+async def test_holiday_mood_is_date_gated_and_served():
+    app = web.Application()
+    setup_dojo(app)
+    async with TestClient(TestServer(app)) as client:
+        # The holiday script is served with the same CSP as the other assets.
+        hol = await client.get('/miniapp/dojo/holiday.js')
+        assert hol.status == 200
+        assert "script-src 'self'" in hol.headers['Content-Security-Policy']
+        js = await hol.text()
+        # Date-gated: only built inside the winter-holiday window, auto-clears after.
+        assert 'function isHolidaySeason' in js
+        assert 'function buildHoliday' in js
+        assert 'getMonth' in js and 'Новый' not in js  # season logic, not a hard-coded label
+        # Reduced motion keeps the static scene without the falling snow.
+        assert 'motionReduced' in js and 'motion-reduced' in js
+        # The page references the script before the main miner bundle.
+        html = await (await client.get('/miniapp/dojo')).text()
+        assert html.index('/miniapp/dojo/holiday.js') < html.index('/miniapp/dojo/miner.js')
+        # The stylesheet carries the snow, drift and garland styling.
+        css = await (await client.get('/miniapp/dojo/style.css')).text()
+        for token in ('.holiday', '.flake', '.drift', '.garland', '.bulb',
+                      '@keyframes snow-fall', '@keyframes drift-grow',
+                      '@keyframes bulb-twinkle'):
+            assert token in css
+        # Garland rebuilds to the viewport width and respects reduced motion.
+        assert '.motion-reduced .holiday .flake' in css
+
 
 
 @pytest.mark.asyncio
