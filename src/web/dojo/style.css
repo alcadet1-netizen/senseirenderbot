@@ -7496,11 +7496,480 @@ html.motion-reduced .vs-fighter[data-pose] {
 /* A phase hidden by the game state must stay hidden despite the arena theme. */
 #vs-dialog #vs-controls[hidden], #vs-dialog #vs-lobby[hidden] { display: none; }
 
+/* ===== Aligned HUD layout & festive Christmas background (date-gated) ===== */
+:root {
+  --hud-rail: max(var(--hud-gutter), calc((100% - var(--hud-max)) / 2));
+  --chain-h: 68px;
+  --tabs-h: 60px;
+}
+
+/* Unified header controls: balanced pill heights and one shared horizontal rail. */
+.top {
+  width: 100%;
+  min-height: 40px;
+  padding: max(12px, env(safe-area-inset-top)) var(--hud-rail) 0;
+  align-items: center;
+}
+.lang-switch {
+  min-height: 30px;
+  height: 30px;
+  padding: 2px;
+  align-items: stretch;
+}
+.lang-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  padding: 0 6px;
+  font-size: 8.5px;
+}
+.lang-sep {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 1px;
+}
+.motion-setting {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.info {
+  min-height: 30px;
+  width: 30px;
+  height: 30px;
+  font-size: 14px;
+}
+@media (max-width: 380px) {
+  .lang-option { min-width: 25px; padding: 0 4px; font-size: 7.5px; }
+  .motion-setting { padding: 0 6px; font-size: 7px; }
+}
+@media (max-width: 350px) {
+  .top { padding-inline: 10px; gap: 3px; }
+}
+
+/* Action tiles align to the exact same left/right HUD rail at every width. */
+.utility-rail.main-utilities {
+  width: 100%;
+  max-width: none;
+  padding: 4px var(--hud-rail);
+}
+.utility-rail.main-utilities #vs-open,
+.utility-rail.main-utilities .bonus-trigger,
+.utility-rail.main-utilities .burn-sticker {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+}
+
+/* Never push the top of the stage above scrollTop=0; keep all elements in view. */
+#app:not(.tabs-open) .stage {
+  justify-content: safe center;
+  padding: 4px var(--hud-gutter) 6px;
+}
+#app:not(.tabs-open) #balance {
+  font-size: clamp(30px, 10vw, 38px);
+}
+#app:not(.tabs-open) .energy {
+  margin-top: 8px;
+}
+#app:not(.tabs-open) .view-mining {
+  padding-top: 6px;
+}
+#app:not(.tabs-open) .mine-meter {
+  margin-top: 0;
+  margin-bottom: 6px;
+}
+#app:not(.tabs-open) .stage .orb {
+  width: min(44vw, 170px);
+  height: min(44vw, 170px);
+}
+.timer-digits {
+  font-size: clamp(19px, 6.6vw, 26px);
+  line-height: 30px;
+}
+.status {
+  margin-top: 6px;
+  min-height: 14px;
+}
+.hint {
+  margin-top: 3px;
+  min-height: 30px;
+  max-width: min(68%, 248px);
+  margin-inline: auto;
+  font-size: clamp(10px, 2.65vw, 11.5px);
+  line-height: 1.26;
+}
+.chain-panel {
+  height: var(--chain-h);
+  padding: 6px var(--hud-rail) 5px;
+}
+.chain-bpm {
+  display: block;
+}
+.chain-heart {
+  left: var(--hud-rail);
+  top: 8px;
+}
+.tabs {
+  padding: 6px 4px max(8px, env(safe-area-inset-bottom));
+}
+
+/* Standard mobile viewports inside Telegram Mini App (e.g. 360x664, 375x667). */
+@media (max-height: 740px) {
+  :root {
+    --chain-h: 60px;
+    --tabs-h: 53px;
+  }
+  .top {
+    min-height: 36px;
+    padding-top: max(9px, env(safe-area-inset-top));
+  }
+  .utility-rail.main-utilities {
+    padding-block: 2px;
+    gap: 8px;
+  }
+  .utility-rail.main-utilities #vs-open,
+  .utility-rail.main-utilities .bonus-trigger,
+  .utility-rail.main-utilities .burn-sticker {
+    width: 46px;
+    height: 46px;
+    border-radius: 13px;
+  }
+  .utility-rail.main-utilities #vs-open { font-size: 18px; }
+  .bonus-trigger span { font-size: 19px; }
+  .utility-rail.main-utilities .burn-flame { width: 18px; height: 20px; }
+  .utility-rail.main-utilities .burn-title,
+  .utility-rail.main-utilities .bonus-trigger b {
+    font-size: 8px;
+    line-height: 10px;
+  }
+  #app:not(.tabs-open) .stage {
+    padding-block: 2px 4px;
+  }
+  #app:not(.tabs-open) .balance {
+    padding-top: 0;
+  }
+  #app:not(.tabs-open) .balance-label {
+    margin-bottom: 2px;
+    font-size: 8px;
+    letter-spacing: 5px;
+    text-indent: 5px;
+  }
+  #app:not(.tabs-open) .points {
+    min-height: 36px;
+    gap: 8px;
+  }
+  #app:not(.tabs-open) .point-coin,
+  #app:not(.tabs-open) .points::after {
+    width: 31px;
+    height: 31px;
+    flex-basis: 31px;
+  }
+  #app:not(.tabs-open) #balance {
+    font-size: clamp(27px, 8.8vw, 34px);
+    line-height: 1.02;
+  }
+  #app:not(.tabs-open) .balance-sub {
+    margin-top: 2px;
+    font-size: 9.5px;
+  }
+  #app:not(.tabs-open) .energy {
+    margin-top: 5px;
+    padding: 6px 12px 7px;
+  }
+  #app:not(.tabs-open) .energy.is-empty {
+    padding-bottom: 22px;
+  }
+  #app:not(.tabs-open) .energy-head,
+  #app:not(.tabs-open) .mine-meter-head {
+    margin-bottom: 4px;
+    font-size: 10px;
+    line-height: 13px;
+  }
+  #app:not(.tabs-open) .energy-value,
+  #app:not(.tabs-open) .mine-meter-head b {
+    font-size: 12.5px;
+    line-height: 15px;
+  }
+  #app:not(.tabs-open) .view-mining {
+    padding-top: 4px;
+  }
+  #app:not(.tabs-open) .mine-meter {
+    min-height: 35px;
+    margin: 0 0 4px;
+    padding: 5px 11px 6px;
+  }
+  #app:not(.tabs-open) .stage .orb,
+  #app:not(.tabs-open) .stage:has(.energy.is-empty) .orb,
+  #app:not(.tabs-open) .stage:has(.boost-pill:not([hidden])) .orb,
+  #app:not(.tabs-open) .stage:has(.energy.is-empty .boost-pill:not([hidden])) .orb {
+    width: min(40vw, 146px);
+    height: min(40vw, 146px);
+  }
+  .timer-digits {
+    font-size: clamp(17px, 5.6vw, 22px);
+    line-height: 26px;
+  }
+  .orb-button.is-timer .orb-sub {
+    bottom: 12px;
+    font-size: 7.5px;
+  }
+  .status {
+    margin-top: 4px;
+    min-height: 13px;
+    font-size: 8.5px;
+  }
+  .hint {
+    margin-top: 2px;
+    min-height: 25px;
+    font-size: 10px;
+    line-height: 1.22;
+  }
+  .chain-panel {
+    height: var(--chain-h);
+    padding-block: 4px;
+  }
+  .chain-feed {
+    height: 36px;
+    margin-top: 2px;
+  }
+  .chain-row {
+    min-height: 11px;
+    font-size: 7px;
+  }
+  .chain-ecg {
+    height: 32px;
+  }
+  .tabs {
+    padding: 5px 4px max(7px, env(safe-area-inset-bottom));
+  }
+  .tab {
+    padding: 5px 0;
+    gap: 3px;
+  }
+  .tab .icon {
+    width: 19px;
+    height: 19px;
+  }
+}
+
+/* Compact mobile viewports (e.g. 360x640, 320x568). */
+@media (max-height: 630px) {
+  :root {
+    --chain-h: 52px;
+    --tabs-h: 46px;
+  }
+  .top {
+    min-height: 32px;
+    padding-top: max(6px, env(safe-area-inset-top));
+  }
+  .lang-switch,
+  .motion-setting,
+  .info {
+    min-height: 28px;
+    height: 28px;
+  }
+  .info { width: 28px; font-size: 13px; }
+  .utility-rail.main-utilities {
+    padding-block: 1px;
+    gap: 6px;
+  }
+  .utility-rail.main-utilities #vs-open,
+  .utility-rail.main-utilities .bonus-trigger,
+  .utility-rail.main-utilities .burn-sticker {
+    width: 40px;
+    height: 40px;
+    border-radius: 11px;
+  }
+  .utility-rail.main-utilities #vs-open { font-size: 16px; }
+  .bonus-trigger span { font-size: 16px; }
+  .utility-rail.main-utilities .burn-flame { width: 15px; height: 17px; }
+  .utility-rail.main-utilities .burn-title,
+  .utility-rail.main-utilities .bonus-trigger b {
+    font-size: 7px;
+    line-height: 9px;
+  }
+  #app:not(.tabs-open) .stage {
+    padding-block: 1px 2px;
+  }
+  #app:not(.tabs-open) .balance-label {
+    display: block;
+    margin-bottom: 1px;
+    font-size: 7px;
+    line-height: 9px;
+  }
+  #app:not(.tabs-open) .points {
+    min-height: 29px;
+    gap: 6px;
+  }
+  #app:not(.tabs-open) .point-coin,
+  #app:not(.tabs-open) .points::after {
+    width: 25px;
+    height: 25px;
+    flex-basis: 25px;
+  }
+  #app:not(.tabs-open) #balance {
+    font-size: clamp(22px, 7.4vw, 27px);
+    line-height: 1;
+  }
+  #app:not(.tabs-open) .balance-sub {
+    display: block;
+    margin-top: 1px;
+    font-size: 8px;
+    line-height: 10px;
+  }
+  #app:not(.tabs-open) .energy {
+    margin-top: 3px;
+    padding: 4px 10px 5px;
+  }
+  #app:not(.tabs-open) .energy.is-empty {
+    padding-bottom: 19px;
+  }
+  #app:not(.tabs-open) .energy.is-empty .energy-refill {
+    bottom: 2px;
+  }
+  #app:not(.tabs-open) .energy-head,
+  #app:not(.tabs-open) .mine-meter-head {
+    margin-bottom: 3px;
+    font-size: 9px;
+    line-height: 11px;
+  }
+  #app:not(.tabs-open) .energy-value,
+  #app:not(.tabs-open) .mine-meter-head b {
+    font-size: 11px;
+    line-height: 13px;
+  }
+  #app:not(.tabs-open) .view-mining {
+    padding-top: 2px;
+  }
+  #app:not(.tabs-open) .mine-meter {
+    min-height: 29px;
+    margin: 0 0 2px;
+    padding: 4px 10px 5px;
+  }
+  /* Keep button >= 120px round even at 320x480 / 320x568. */
+  #app:not(.tabs-open) .stage .orb,
+  #app:not(.tabs-open) .stage:has(.energy.is-empty) .orb,
+  #app:not(.tabs-open) .stage:has(.boost-pill:not([hidden])) .orb,
+  #app:not(.tabs-open) .stage:has(.energy.is-empty .boost-pill:not([hidden])) .orb {
+    width: clamp(132px, 42vw, 136px);
+    height: clamp(132px, 42vw, 136px);
+  }
+  .timer-digits {
+    font-size: clamp(16px, 5.2vw, 19px);
+    line-height: 22px;
+  }
+  .orb-button.is-timer .orb-sub {
+    bottom: 9px;
+    font-size: 6.5px;
+  }
+  .status {
+    margin-top: 2px;
+    min-height: 11px;
+    font-size: 7.5px;
+  }
+  .hint {
+    margin-top: 1px;
+    min-height: 21px;
+    font-size: 8.5px;
+    line-height: 1.18;
+  }
+  .chain-panel {
+    height: var(--chain-h);
+    padding-block: 3px;
+  }
+  .chain-feed {
+    height: 31px;
+    margin-top: 1px;
+  }
+  .chain-row {
+    min-height: 10px;
+    font-size: 6.5px;
+  }
+  .chain-ecg {
+    height: 26px;
+  }
+  .tabs {
+    padding: 3px 4px max(5px, env(safe-area-inset-bottom));
+  }
+  .tab {
+    padding: 3px 0 4px;
+    gap: 2px;
+  }
+  .tab .icon {
+    width: 17px;
+    height: 17px;
+  }
+}
+
+@media (max-height: 540px) {
+  #app:not(.tabs-open) .stage {
+    overflow-y: auto;
+  }
+}
+
 /* ===== New Year holiday mood (date-gated, auto-clears after the season) ===== */
+.holiday-backdrop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--chain-h) + var(--tabs-h) + env(safe-area-inset-bottom, 0px));
+  z-index: 1;
+  width: 100%;
+  height: calc(100% - var(--chain-h) - var(--tabs-h) - env(safe-area-inset-bottom, 0px));
+  object-fit: cover;
+  object-position: 50% 100%;
+  pointer-events: none;
+}
+
+#app.tabs-open .holiday-backdrop {
+  bottom: calc(var(--tabs-h) + env(safe-area-inset-bottom, 0px));
+  height: calc(100% - var(--tabs-h) - env(safe-area-inset-bottom, 0px));
+  opacity: 0.45;
+}
+
+html.is-holiday .shade {
+  z-index: 1;
+  background:
+    radial-gradient(
+      ellipse 52% 44% at 50% 38%,
+      rgba(1, 8, 4, 0.68) 0%,
+      rgba(1, 8, 4, 0.28) 66%,
+      transparent 100%
+    ),
+    radial-gradient(
+      ellipse 44% 18% at 50% 78%,
+      rgba(1, 8, 4, 0.72) 0%,
+      transparent 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(1, 8, 4, 0.36) 0%,
+      transparent 12%,
+      transparent 78%,
+      rgba(1, 6, 3, 0.38) 88%,
+      #010503 100%
+    );
+}
+
+html.is-holiday #app :is(.balance-label, #balance, .balance-sub, .status, .hint) {
+  text-shadow: 0 1px 6px rgba(0, 6, 3, 0.96), 0 0 14px rgba(0, 6, 3, 0.88);
+}
+
+html.is-holiday .sakura-layer {
+  opacity: 0;
+}
+
 .holiday {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 45;
+  z-index: 7;
+  overflow: hidden;
   pointer-events: none;
 }
 .holiday * { pointer-events: none; }
@@ -7546,72 +8015,23 @@ html.motion-reduced .vs-fighter[data-pose] {
   }
 }
 
-/* Snowdrifts that slowly accumulate from nothing at the bottom. */
-.holiday .drifts {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 42vh;
-}
-.holiday .drift {
-  position: absolute;
-  bottom: -3%;
-  background:
-    radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0) 60%),
-    linear-gradient(180deg, #ffffff 0%, #eef6ff 46%, #d4e8ff 82%, #b9d8fb 100%);
-  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
-  box-shadow: 0 6px 18px rgba(150, 200, 255, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  transform-origin: 50% 100%;
-  transform: scaleY(0);
-  animation: drift-grow var(--acc, 320s) linear var(--grow-delay, 0s) forwards;
-}
-.holiday .drift::before {
-  content: "";
-  position: absolute;
-  left: 8%;
-  right: 8%;
-  top: 5%;
-  height: 26%;
-  border-radius: 50%;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0));
-}
-.holiday .drift::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 22%;
-  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
-  background: linear-gradient(180deg, rgba(120, 170, 230, 0) 0%, rgba(120, 170, 230, 0.28) 100%);
-}
-@keyframes drift-grow {
-  from { transform: scaleY(0); }
-  to { transform: scaleY(1); }
-}
-.holiday .drift.base { left: -2%; right: -2%; width: auto; height: 8vh; --acc: 420s; --grow-delay: 0s; border-radius: 46% 46% 0 0 / 100% 100% 0 0; }
-.holiday .drift.a { left: -7%; width: 48%; height: 30vh; --acc: 320s; --grow-delay: 1.5s; }
-.holiday .drift.b { left: 26%; width: 42%; height: 20vh; --acc: 380s; --grow-delay: 3s; }
-.holiday .drift.c { right: -9%; width: 52%; height: 34vh; --acc: 300s; --grow-delay: 0.8s; }
-.holiday .drift.d { left: 43%; width: 32%; height: 13vh; --acc: 440s; --grow-delay: 4s; }
-
-/* Garland of RGB lights across the top. */
+/* Garland of RGB lights across the top edge. */
 .holiday .garland {
   position: absolute;
   top: 0;
   left: 0;
+  width: 100%;
   display: block;
   overflow: visible;
 }
 .holiday .garland .wire {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.16);
-  stroke-width: 2;
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
 }
 .holiday .garland .bulb {
-  filter: drop-shadow(0 0 5px currentColor);
+  filter: drop-shadow(0 0 4px currentColor);
   animation:
     bulb-twinkle var(--tw, 2.4s) ease-in-out var(--delay, 0s) infinite,
     bulb-rgb var(--rgb, 6s) linear var(--rdelay, 0s) infinite;
@@ -7620,113 +8040,92 @@ html.motion-reduced .vs-fighter[data-pose] {
   0%, 100% { opacity: 0.55; }
   50% { opacity: 1; }
 }
-/* Each bulb cycles through the whole RGB spectrum (animating color only —
-   no filter inside keyframes, per the dojo_rooms perf rule). The glow follows
-   currentColor, so the light and its halo both shift hue. */
 @keyframes bulb-rgb {
   0% { color: hsl(0 90% 62%); }
   100% { color: hsl(360 90% 62%); }
 }
 
-/* Stylish New Year countdown, placed above the "ТВОИ ОЧКИ" caption. */
+/* Compact single-line New Year countdown above "ТВОИ ОЧКИ". */
 .ny-countdown {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  margin: 0 auto 10px;
-  padding: 7px 16px;
-  width: max-content;
-  max-width: 92%;
+  gap: 6px;
+  margin: 0 auto 4px;
+  padding: 3px 11px;
+  width: auto;
+  max-width: 100%;
+  white-space: nowrap;
   border-radius: 999px;
-  background: linear-gradient(100deg, #ff4d6d, #ffd166, #06d6a0, #4cc9f0, #b5179e, #ff4d6d);
+  background: linear-gradient(
+    100deg,
+    rgba(8, 42, 24, 0.92),
+    rgba(22, 68, 40, 0.92),
+    rgba(56, 48, 16, 0.9),
+    rgba(8, 42, 24, 0.92)
+  );
   background-size: 300% 100%;
   animation: ny-bg 14s linear infinite;
   position: relative;
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.32), inset 0 0 14px rgba(255, 255, 255, 0.18);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
-  color: #eaf4ff;
-  font-family: "Shantell Sans", "Rubik", system-ui, sans-serif;
+  border: 1px solid rgba(255, 214, 122, 0.36);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 244, 214, 0.12);
+  color: #e6fff0;
+  font-family: "Golos Text", system-ui, sans-serif;
   font-weight: 600;
-  letter-spacing: 0.02em;
-  text-shadow: 0 0 10px rgba(150, 210, 255, 0.55);
+  line-height: 1.25;
+  flex: 0 0 auto;
+}
+#app.tabs-open .ny-countdown {
+  display: none;
 }
 .ny-countdown .ny-flake {
-  color: #bfe3ff;
-  font-size: 16px;
+  color: #ffe29a;
+  font-size: 11px;
   line-height: 1;
   font-variant-emoji: text;
-  filter: drop-shadow(0 0 6px rgba(150, 210, 255, 0.8));
   animation: ny-spin 9s linear infinite;
 }
 .ny-countdown .ny-label {
-  font-size: 11px;
+  font-size: clamp(8.5px, 2.4vw, 10px);
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  opacity: 0.82;
+  letter-spacing: 0.04em;
+  color: #cbe8d6;
 }
 .ny-countdown .ny-time {
   font-variant-numeric: tabular-nums;
-  font-size: 16px;
-  font-weight: 800;
-  color: #ffffff;
+  font-size: clamp(10px, 2.8vw, 11.5px);
+  font-weight: 700;
+  color: #ffdf8e;
 }
 .ny-countdown.is-newyear {
-  box-shadow: 0 6px 26px rgba(120, 200, 255, 0.5), inset 0 0 18px rgba(255, 255, 255, 0.3);
+  border-color: rgba(255, 224, 140, 0.55);
 }
 .ny-countdown.is-newyear .ny-time { display: none; }
-/* Subtle dark scrim so the text stays readable over the shifting gradient. */
-.ny-countdown::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: rgba(6, 16, 28, 0.42);
-}
 @keyframes ny-bg {
   from { background-position: 0% 50%; }
   to { background-position: 300% 50%; }
 }
 @keyframes ny-spin { to { transform: rotate(360deg); } }
 
-/* Festive scene: a Christmas tree with gifts, sitting on the drifts. */
-.holiday-tree {
-  position: absolute;
-  right: 2%;
-  bottom: 1vh;
-  width: clamp(110px, 22vw, 190px);
-  height: auto;
-  opacity: 0.96;
-  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.35));
-}
-.holiday-tree svg { width: 100%; height: auto; display: block; }
-.holiday-tree .xmas-light {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: xmas-twinkle 2.6s ease-in-out infinite;
-}
-.holiday-tree .xmas-light:nth-of-type(2n) { animation-delay: -1.1s; }
-.holiday-tree .xmas-light:nth-of-type(3n) { animation-delay: -1.9s; }
-@keyframes xmas-twinkle {
-  0%, 100% { opacity: 0.5; }
-  50% { opacity: 1; }
+@media (max-height: 630px) {
+  .ny-countdown {
+    padding: 2px 9px;
+    margin-bottom: 2px;
+    gap: 5px;
+  }
+  .ny-countdown .ny-flake { font-size: 9.5px; }
+  .ny-countdown .ny-label { font-size: 8px; }
+  .ny-countdown .ny-time { font-size: 9.5px; }
 }
 
 /* Reduced motion: keep the scene static, drop the falling, twinkle and hue cycle. */
 .motion-reduced .holiday .flake { display: none; }
 .motion-reduced .holiday .garland .bulb { animation: bulb-twinkle var(--tw, 2.4s) ease-in-out var(--delay, 0s) infinite; }
-.motion-reduced .holiday .drift { animation: none; transform: scaleY(1); }
 .motion-reduced .ny-countdown { animation: none; }
 .motion-reduced .ny-countdown .ny-flake { animation: none; }
-.motion-reduced .holiday-tree .xmas-light { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .holiday .flake { display: none; }
   .holiday .garland .bulb { animation: bulb-twinkle var(--tw, 2.4s) ease-in-out var(--delay, 0s) infinite; }
-  .holiday .drift { animation: none; transform: scaleY(1); }
   .ny-countdown { animation: none; }
   .ny-countdown .ny-flake { animation: none; }
-  .holiday-tree .xmas-light { animation: none; }
 }

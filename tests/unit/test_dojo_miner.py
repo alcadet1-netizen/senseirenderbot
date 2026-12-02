@@ -45,6 +45,7 @@ async def test_miner_assets_and_csp():
         for path in ('/miniapp/dojo', '/miniapp/dojo/', '/miniapp/dojo/style.css',
                      '/miniapp/dojo/miner.js', '/miniapp/dojo/motion.js', '/miniapp/dojo/holiday.js',
                      '/miniapp/dojo/assets/sensei.webp',
+                     '/miniapp/dojo/assets/holiday-bg.webp',
                      '/miniapp/dojo/assets/loading-hero.webp',
                      '/miniapp/dojo/assets/boot-katana.jpg'):
             response = await client.get(path)
@@ -343,37 +344,43 @@ async def test_holiday_mood_is_date_gated_and_served():
     app = web.Application()
     setup_dojo(app)
     async with TestClient(TestServer(app)) as client:
-        # The holiday script is served with the same CSP as the other assets.
+        # The holiday script and background art are served with the same CSP.
         hol = await client.get('/miniapp/dojo/holiday.js')
         assert hol.status == 200
         assert "script-src 'self'" in hol.headers['Content-Security-Policy']
+        bg = await client.get('/miniapp/dojo/assets/holiday-bg.webp')
+        assert bg.status == 200
+        assert bg.headers['Content-Type'] == 'image/webp'
+        assert "img-src 'self'" in bg.headers['Content-Security-Policy']
         js = await hol.text()
         # Date-gated: only built inside the winter-holiday window, auto-clears after.
         assert 'function isHolidaySeason' in js
         assert 'function buildHoliday' in js
+        assert 'function buildBackdrop' in js
+        assert '/miniapp/dojo/assets/holiday-bg.webp' in js
         assert 'getMonth' in js and 'Новый' not in js  # season logic, not a hard-coded label
+        # Foreground SVG tree is gone; trees and gifts live in the backdrop.
+        assert 'buildTree' not in js and 'holiday-tree' not in js
         # Reduced motion keeps the static scene without the falling snow.
         assert 'motionReduced' in js and 'motion-reduced' in js
         # The page references the script before the main miner bundle.
         html = await (await client.get('/miniapp/dojo')).text()
         assert html.index('/miniapp/dojo/holiday.js') < html.index('/miniapp/dojo/miner.js')
-        # The stylesheet carries the snow, drift, garland and countdown styling.
+        assert 'holiday-tree' not in html
+        # The stylesheet carries the holiday backdrop, snow, garland, aligned HUD and countdown styling.
         css = await (await client.get('/miniapp/dojo/style.css')).text()
-        for token in ('.holiday', '.flake', '.drift', '.garland', '.bulb',
-                      '.ny-countdown', '.holiday-tree', 'data:image/svg+xml',
-                      '@keyframes snow-fall', '@keyframes drift-grow',
+        for token in ('.holiday-backdrop', 'html.is-holiday .shade',
+                      '.holiday', '.flake', '.garland', '.bulb',
+                      '.ny-countdown', '--hud-rail', 'justify-content: safe center',
+                      'data:image/svg+xml', '@keyframes snow-fall',
                       '@keyframes bulb-twinkle', '@keyframes bulb-rgb',
                       '@keyframes ny-spin', '@keyframes ny-bg'):
             assert token in css
-        # Snowflakes are fine SVG shapes; drifts start from nothing and the
-        # garland bulbs cycle RGB hues; countdown has a shifting gradient bg.
+        assert '.holiday-tree' not in css
         assert "background-image: url(\"data:image/svg+xml" in css
-        assert "transform: scaleY(0)" in css
         assert "background-position" in css
-        assert '.holiday-tree .xmas-light' in css
         assert '.motion-reduced .holiday .flake' in css
         assert 'buildCountdown' in js and 'До Нового года осталось' in js and 'ny-countdown' in js
-        assert 'buildTree' in js and 'holiday-tree' in js
         assert 'hsl(' in js  # each garland bulb gets its own RGB hue
 
 
