@@ -360,16 +360,20 @@ async def test_holiday_mood_is_date_gated_and_served():
         # The stylesheet carries the snow, drift, garland and countdown styling.
         css = await (await client.get('/miniapp/dojo/style.css')).text()
         for token in ('.holiday', '.flake', '.drift', '.garland', '.bulb',
-                      '.ny-countdown', 'data:image/svg+xml',
+                      '.ny-countdown', '.holiday-tree', 'data:image/svg+xml',
                       '@keyframes snow-fall', '@keyframes drift-grow',
-                      '@keyframes bulb-twinkle', '@keyframes ny-spin'):
+                      '@keyframes bulb-twinkle', '@keyframes bulb-rgb',
+                      '@keyframes ny-spin', '@keyframes ny-bg'):
             assert token in css
         # Snowflakes are fine SVG shapes; drifts start from nothing and the
-        # garland bulbs are RGB (distinct hues); respects reduced motion.
+        # garland bulbs cycle RGB hues; countdown has a shifting gradient bg.
         assert "background-image: url(\"data:image/svg+xml" in css
         assert "transform: scaleY(0)" in css
+        assert "background-position" in css
+        assert '.holiday-tree .xmas-light' in css
         assert '.motion-reduced .holiday .flake' in css
         assert 'buildCountdown' in js and 'До Нового года осталось' in js and 'ny-countdown' in js
+        assert 'buildTree' in js and 'holiday-tree' in js
         assert 'hsl(' in js  # each garland bulb gets its own RGB hue
 
 
