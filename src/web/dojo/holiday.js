@@ -85,12 +85,14 @@
         bulb.setAttribute("cx", pt.x.toFixed(1));
         bulb.setAttribute("cy", pt.y.toFixed(1));
         bulb.setAttribute("r", rnd(4, 6).toFixed(1));
-        // Each bulb gets its own vivid RGB hue (full spectrum), so the garland
-        // reads as a multicoloured string of lights; opacity twinkle keeps it alive.
+        // Each bulb starts at its own vivid RGB hue, then the bulb-rgb keyframe
+        // cycles it through the whole spectrum so it blinks in any colour.
         bulb.style.setProperty("color", `hsl(${(ci * 53) % 360} 90% 62%)`);
         bulb.setAttribute("fill", "currentColor");
         bulb.style.setProperty("--tw", rnd(1.8, 3.4).toFixed(2) + "s");
         bulb.style.setProperty("--delay", (-rnd(0, 3)).toFixed(2) + "s");
+        bulb.style.setProperty("--rgb", rnd(4, 9).toFixed(1) + "s");
+        bulb.style.setProperty("--rdelay", (-rnd(0, 6)).toFixed(1) + "s");
         svg.appendChild(bulb);
         ci++;
       }
@@ -107,6 +109,42 @@
       drifts.appendChild(el);
     }
     container.appendChild(drifts);
+  }
+
+  // A small Christmas tree with gifts, drawn as inline SVG (no inline styles,
+  // so it passes the strict CSP). Lights twinkle via the .xmas-light class.
+  function buildTree(container) {
+    const wrap = document.createElement("div");
+    wrap.className = "holiday-tree";
+    wrap.setAttribute("aria-hidden", "true");
+    wrap.innerHTML =
+      '<svg viewBox="0 0 220 260" xmlns="http://www.w3.org/2000/svg">' +
+      '<defs><linearGradient id="nyTree" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="#39c07a"/><stop offset="1" stop-color="#0e6b3e"/>' +
+      "</linearGradient></defs>" +
+      '<g><rect x="22" y="214" width="46" height="42" rx="5" fill="#e23b54"/>' +
+      '<rect x="22" y="214" width="46" height="42" rx="5" fill="none" stroke="#ffd166" stroke-width="4"/>' +
+      '<rect x="41" y="214" width="9" height="42" fill="#ffd166"/>' +
+      '<rect x="22" y="231" width="46" height="9" fill="#ffd166"/></g>' +
+      '<g><rect x="150" y="220" width="42" height="36" rx="5" fill="#4cc9f0"/>' +
+      '<rect x="150" y="220" width="42" height="36" rx="5" fill="none" stroke="#ffd166" stroke-width="4"/>' +
+      '<rect x="167" y="220" width="9" height="36" fill="#ffd166"/>' +
+      '<rect x="150" y="235" width="42" height="9" fill="#ffd166"/></g>' +
+      '<rect x="100" y="196" width="20" height="42" rx="3" fill="#7a4a25"/>' +
+      '<polygon points="110,24 66,120 154,120" fill="url(#nyTree)"/>' +
+      '<polygon points="110,70 52,168 168,168" fill="url(#nyTree)"/>' +
+      '<polygon points="110,116 38,214 182,214" fill="url(#nyTree)"/>' +
+      '<polygon points="110,5 113.5,15.1 124.3,15.4 115.7,21.9 118.8,32.1 110,26 101.2,32.1 104.3,21.9 95.7,15.4 106.5,15.1" fill="#ffd166"/>' +
+      '<circle class="xmas-light" cx="110" cy="42" r="3.2" fill="#fff3b0"/>' +
+      '<circle class="xmas-light" cx="86" cy="80" r="3" fill="#ff5d6c"/>' +
+      '<circle class="xmas-light" cx="134" cy="88" r="3" fill="#7ef0a8"/>' +
+      '<circle class="xmas-light" cx="72" cy="142" r="3.2" fill="#8ecbff"/>' +
+      '<circle class="xmas-light" cx="148" cy="152" r="3.2" fill="#ffd166"/>' +
+      '<circle class="xmas-light" cx="110" cy="172" r="3.4" fill="#ff5d6c"/>' +
+      '<circle class="xmas-light" cx="64" cy="198" r="3.2" fill="#fff3b0"/>' +
+      '<circle class="xmas-light" cx="156" cy="202" r="3.2" fill="#7ef0a8"/>' +
+      "</svg>";
+    container.appendChild(wrap);
   }
 
   function buildSnow(container, count) {
@@ -184,6 +222,7 @@
     root.setAttribute("aria-hidden", "true");
 
     buildDrifts(root);
+    buildTree(root);
     const reduced = motionReduced();
     if (!reduced) {
       const narrow = window.innerWidth < 480;
