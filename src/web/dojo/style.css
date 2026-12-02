@@ -7495,3 +7495,122 @@ html.motion-reduced .vs-fighter[data-pose] {
 #vs-dialog .vs-heading-mark { font-size: 11px; font-weight: 800; font-style: italic; letter-spacing: .03em; }
 /* A phase hidden by the game state must stay hidden despite the arena theme. */
 #vs-dialog #vs-controls[hidden], #vs-dialog #vs-lobby[hidden] { display: none; }
+
+/* ===== New Year holiday mood (date-gated, auto-clears after the season) ===== */
+.holiday {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+}
+.holiday * { pointer-events: none; }
+
+/* Falling snow */
+.holiday .snow {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.holiday .flake {
+  position: absolute;
+  top: -8vh;
+  left: var(--x);
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffffff, #dff1ff 68%, #c4e2ff);
+  box-shadow: 0 0 5px rgba(210, 235, 255, 0.6);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: snow-fall var(--duration) linear var(--delay) infinite;
+}
+@keyframes snow-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -8vh, 0);
+  }
+  8% {
+    opacity: var(--opacity);
+  }
+  46% {
+    transform: translate3d(var(--sway), 46vh, 0);
+  }
+  82% {
+    opacity: var(--opacity);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(calc(var(--sway) * -0.5), 114vh, 0);
+  }
+}
+
+/* Snowdrifts that accumulate at the bottom */
+.holiday .drifts {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 42vh;
+}
+.holiday .drift {
+  position: absolute;
+  bottom: -4%;
+  background: linear-gradient(180deg, #ffffff 0%, #eaf6ff 48%, #cfe8ff 100%);
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+  box-shadow: 0 -2px 16px rgba(180, 222, 255, 0.45);
+  transform-origin: 50% 100%;
+  transform: scaleY(0.32);
+  animation: drift-grow var(--acc, 160s) linear var(--acc-delay, 0s) forwards;
+}
+.holiday .drift::before {
+  content: "";
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  top: 6%;
+  height: 30%;
+  border-radius: 50%;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0));
+}
+@keyframes drift-grow {
+  from { transform: scaleY(0.32); }
+  to { transform: scaleY(1); }
+}
+.holiday .drift.base { left: -2%; right: -2%; width: auto; height: 7vh; --acc-delay: -90s; border-radius: 46% 46% 0 0 / 100% 100% 0 0; }
+.holiday .drift.a { left: -6%; width: 46%; height: 30vh; }
+.holiday .drift.b { left: 27%; width: 40%; height: 19vh; --acc-delay: -34s; }
+.holiday .drift.c { right: -8%; width: 50%; height: 34vh; --acc-delay: -70s; }
+.holiday .drift.d { left: 44%; width: 30%; height: 13vh; --acc-delay: -12s; }
+
+/* Garland of lights across the top */
+.holiday .garland {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  overflow: visible;
+}
+.holiday .garland .wire {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.16);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.holiday .garland .bulb {
+  filter: drop-shadow(0 0 5px currentColor);
+  animation: bulb-twinkle var(--tw, 2.4s) ease-in-out var(--delay, 0s) infinite;
+}
+@keyframes bulb-twinkle {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+/* Reduced motion: keep the scene static, drop the falling and the twinkle. */
+.motion-reduced .holiday .flake { display: none; }
+.motion-reduced .holiday .garland .bulb { animation: none; opacity: 0.9; }
+.motion-reduced .holiday .drift { animation: none; transform: scaleY(1); }
+@media (prefers-reduced-motion: reduce) {
+  .holiday .flake { display: none; }
+  .holiday .garland .bulb { animation: none; opacity: 0.9; }
+  .holiday .drift { animation: none; transform: scaleY(1); }
+}
