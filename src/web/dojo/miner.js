@@ -14,8 +14,9 @@
     "Арена дуэлей": "Duel arena", "Счёт бойцов": "Fighters’ score",
     "01 / ПОДГОТОВКА": "01 / PREPARATION", "Выбери ставку": "Choose your stake",
     "Ставка каждого": "Stake per player", "Быстрые ставки": "Quick stakes",
-    "Вызвать соперника": "Challenge an opponent", "Лично или в игровом чате · 2 минуты": "Privately or in the game chat · 2 minutes",
+    "Вызвать соперника": "Challenge an opponent", "Лично, в группу или по @username · 2 минуты": "Privately, in a group or via @username · 2 minutes",
     "Отправить вызов": "Send challenge", "Ставки резервируются при принятии вызова.": "Stakes are reserved when the challenge is accepted.",
+    "Вызов отправлен": "Challenge sent", "Отменить вызов": "Cancel challenge",
     "02 / ОТКРЫТАЯ ИГРА": "02 / OPEN PLAY", "Комнаты": "Rooms", "Создать комнату": "Create room",
     "Пока тихо. Создай первую комнату.": "No rooms yet. Create the first one.",
     "ТВОЙ ХОД": "YOUR TURN", "Выбери действия": "Choose your moves", "Оба выбора скрыты до обмена": "Both choices stay hidden until the exchange",
@@ -1069,7 +1070,7 @@
     vsTrailCtx.globalCompositeOperation = "lighter";
   }
   function clearTrail(){ if(vsTrailCtx) vsTrailCtx.clearRect(0,0,vsTrailCanvas.width,vsTrailCanvas.height); cancelAnimationFrame(trailRaf); }
-  let vsBattle, vsTimer, vsBusy = false, vsGeneration = 0;
+  let vsBattle, vsTimer, vsBusy = false, vsGeneration = 0, suppressVsExpiry = false;
   let seenExchange = "", vsPlaying = false, frameTimer;
   function stopVsComic() {
     clearTimeout(frameTimer);
@@ -1264,6 +1265,7 @@
     if (node) node.classList.toggle(name, on);
   }
   function drawVs(s) {
+    const prevPhase = vsBattle?.phase;
     vsBattle = s;
     setData(vsDialog, "phase", s.phase || "lobby");
     if (vsPlaying) return; // Polling updates vsBattle, never interrupts the cutscene.
@@ -1273,6 +1275,12 @@
     setHidden("vs-accept", s.phase !== "invited");
     setHidden("vs-rematch", !ended);
     setHidden("vs-lobby", s.phase !== "lobby" && s.phase !== "room");
+    setHidden("vs-waiting", s.phase !== "waiting");
+    if (s.phase === "waiting") {
+      setText("vs-waiting-dest", s.chat || "Игровой чат");
+      setText("vs-waiting-bet", s.bet == null ? "—" : String(s.bet));
+      setText("vs-waiting-seconds", s.seconds == null ? "—" : String(s.seconds));
+    }
     setHidden("vs-controls", !fighting);
     setText("vs-left", s.names ? `${s.side === 0 ? "Ты · " : ""}${s.names[0]} · ${s.hits[0]}` : "Сэнсэй");
     setText("vs-right", s.names ? `${s.hits[1]} · ${s.names[1]}${s.side === 1 ? " · Ты" : ""}` : "Ниндзя");
@@ -1314,8 +1322,13 @@
       s.phase === "invited" ? `Приглашение · ${s.chat} · ставка каждого ${s.bet} Coin` :
       s.phase === "room" ? `${s.chat} · ждём соперника · ${s.seconds} с` :
       s.phase === "connecting" ? `Подключаем бойцов · ${s.seconds} с` :
-      s.phase === "waiting" ? `Ждём соперника · ${s.chat} · ${s.seconds} с` : "Открытый вызов";
+      s.phase === "waiting" ? `Ждём соперника · ${s.chat} · ${s.seconds} с` : "";
     if ($("vs-status").textContent !== statusLine) $("vs-status").textContent = statusLine;
+    // Истёкший вызов исчезает молча: игрок решает, что экран сломался.
+    if (prevPhase === "waiting" && s.phase === "lobby") {
+      if (suppressVsExpiry) suppressVsExpiry = false;
+      else showToast("Вызов истёк — опубликуй новый");
+    }
     paintDraft();
   }
   async function vsRequest(action, args = {}) {
@@ -1341,11 +1354,25 @@
       }
     }
   }
-  $("vs-open")?.addEventListener("click", () => { vsGeneration++; vsDialog.showModal(); vsRequest("vs_state"); loadRooms(); });
+  $("vs-open")?.addEventListener("click", () => { vsGeneration++; suppressVsExpiry = false; vsDialog.showModal(); vsRequest("vs_state"); loadRooms(); });
   $("vs-close")?.addEventListener("click", () => vsDialog.close());
   vsDialog?.addEventListener("close", () => { vsGeneration++; resumePrivateVs(false); clearTimeout(vsTimer); clearTimeout(roomsTimer); stopVsComic(); releaseVsVisuals(); });
   $("vs-accept")?.addEventListener("click", () => vsRequest("vs_accept"));
   $("vs-rematch")?.addEventListener("click", () => vsRequest("vs_publish", {bet: vsBattle.bet, rematch: vsBattle.id}));
+  $("vs-cancel")?.addEventListener("click", async () => {
+    const token = vsBattle?.token;
+    const button = $("vs-cancel");
+    if (!token || button.disabled) return;
+    button.disabled = true;
+    try {
+      await api("vs_cancel", {token});
+      suppressVsExpiry = true;
+      showToast("Вызов отменён. Ставка не списана.");
+      if (navigator.vibrate) try { navigator.vibrate(12); } catch {}
+      await vsRequest("vs_state");
+    } catch (err) { showToast(err.message, true); }
+    finally { button.disabled = false; }
+  });
 
   // --- Комнаты: создал со ставкой — подключится любой -------------------
   let roomsTimer;
@@ -1487,8 +1514,37 @@
     if (Number.isSafeInteger(bet) && bet >= 300) return bet;
     showToast("Минимальная ставка — 300 Coin", true);
   }
-  $("vs-send")?.addEventListener("click", () => {
-    if (vsBet()) $("vs-destinations").hidden = !$("vs-destinations").hidden;
+  // «Отправить вызов» — это и есть отправка: штатный лист Telegram в один тап.
+  // Альтернативы (группа, @username) видны рядом, а не прячутся за переключателем.
+  $("vs-send")?.addEventListener("click", async () => {
+    const bet = vsBet();
+    if (!bet) return;
+    if (!tg?.isVersionAtLeast?.("8.0") || !tg.shareMessage) {
+      $("vs-by-name").hidden = false;
+      $("vs-byname-toggle")?.setAttribute("aria-expanded", "true");
+      $("vs-handle").focus();
+      return;
+    }
+    const button = $("vs-send");
+    button.disabled = true;
+    try {
+      const prepared = await api("vs_private_share", {bet});
+      resumePrivateVs(true);
+      let sent;
+      try { sent = await new Promise(resolve => tg.shareMessage(prepared.prepare_id, resolve)); }
+      catch (err) { await api("vs_share_result", {token:prepared.token, sent:false}); throw err; }
+      await api("vs_share_result", {token:prepared.token, sent:sent === true});
+      resumePrivateVs(sent === true);
+      vsRequest("vs_state");
+      if (!sent) showToast("Отправка отменена. Ставка не списана.");
+    } catch (err) { showToast(err.message, true); }
+    finally { button.disabled = false; }
+  });
+  $("vs-byname-toggle")?.addEventListener("click", () => {
+    const box = $("vs-by-name");
+    box.hidden = !box.hidden;
+    $("vs-byname-toggle").setAttribute("aria-expanded", String(!box.hidden));
+    if (!box.hidden) $("vs-handle").focus();
   });
   // Quick bet presets like reference card stakes
   vsDialog?.querySelectorAll(".vs-bet-presets [data-bet]").forEach(btn => {
@@ -1551,30 +1607,16 @@
       panel.hidden = false;
     });
   }
-  $("vs-address")?.addEventListener("click", () => {
+  $("vs-address")?.addEventListener("click", async () => {
     const bet = vsBet(), recipient = $("vs-handle").value.trim();
-    if (bet && recipient) vsRequest("vs_publish", {bet, recipient});
-  });
-  $("vs-dm")?.addEventListener("click", async () => {
-    const bet = vsBet();
-    if (!bet) return;
-    if (!tg?.isVersionAtLeast?.("8.0") || !tg.shareMessage) {
-      $("vs-by-name").hidden = false;
-      $("vs-handle").focus();
-      return;
-    }
-    const button = $("vs-dm");
+    if (!bet || !recipient) return;
+    const button = $("vs-address");
     button.disabled = true;
     try {
-      const prepared = await api("vs_private_share", {bet});
-      resumePrivateVs(true);
-      let sent;
-      try { sent = await new Promise(resolve => tg.shareMessage(prepared.prepare_id, resolve)); }
-      catch (err) { await api("vs_share_result", {token:prepared.token, sent:false}); throw err; }
-      await api("vs_share_result", {token:prepared.token, sent:sent === true});
-      resumePrivateVs(sent === true);
-      vsRequest("vs_state");
-      if (!sent) showToast("Отправка отменена. Ставка не списана.");
+      await api("vs_publish", {bet, recipient});
+      $("vs-handle").value = "";
+      showToast(`Вызов для ${recipient} отправлен · ждём соперника`);
+      await vsRequest("vs_state");
     } catch (err) { showToast(err.message, true); }
     finally { button.disabled = false; }
   });
