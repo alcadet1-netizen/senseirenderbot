@@ -3,6 +3,7 @@ import time
 from typing import Any, Awaitable, Callable, Dict
 
 from aiogram import BaseMiddleware
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import Message
 from src.bot.middlewares.comment_campaign import campaign_message_deleted
 
@@ -36,6 +37,13 @@ class CommandCleanupMiddleware(BaseMiddleware):
                 await event.delete()
                 await campaign_message_deleted(data.get("container"), event.chat.id, event.message_id)
                 logger.info(f"[CLEANUP] Deleted command message")
+            except TelegramBadRequest as e:
+                # The invocation already vanished while the handler ran (the
+                # user deleted it, auto-delete, etc.) — the goal is achieved.
+                if 'message to delete not found' in e.message.casefold():
+                    logger.debug("[CLEANUP] Command message already deleted")
+                else:
+                    logger.error(f"[CLEANUP] Failed to delete command message: {e}")
             except Exception as e:
                 logger.error(f"[CLEANUP] Failed to delete command message: {e}")
 
