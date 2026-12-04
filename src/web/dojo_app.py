@@ -247,7 +247,7 @@ def setup_dojo(app, container=None):
         try:
             service = container.dojo_miner_service
             if action.startswith('vs_'):
-                from src.services.dojo_duel import arena, publish, chat_choices, open_invitation
+                from src.services.dojo_duel import arena, publish, chat_choices, open_invitation, cancel
                 uid = user['id']
                 if action in ('vs_invite', 'vs_accept'):
                     param = dict(parse_qsl(payload['initData'])).get('start_param', '')
@@ -277,6 +277,8 @@ def setup_dojo(app, container=None):
                     result = await container.dojo_rooms.close(uid, payload.get('token'))
                 elif action == 'vs_publish':
                     result = await publish(container, uid, user.get('first_name') or 'Игрок', payload.get('bet'), payload.get('chat'), payload.get('rematch'), payload.get('recipient'))
+                elif action == 'vs_cancel':
+                    result = await cancel(container, uid, payload.get('token'))
                 else:
                     if action == 'vs_commit':
                         if type(payload.get('id')) is not int or type(payload.get('round')) is not int:
@@ -478,5 +480,5 @@ def setup_dojo(app, container=None):
     app.router.add_get(
         '/miniapp/dojo/assets/{asset:dojo-arena\\.jpg|ninja-fighter\\.jpg|dojo-temple-bg\\.jpg|ninja-sensei-1\\.png|ninja-sensei-2\\.png|sticker-hero-vs\\.jpg|duel-court\\.webp|sensei\\.webp|holiday-bg\\.webp|loading-hero\\.webp|senseicoin-wordmark\\.svg|unbounded-variable\\.woff2|golos-text-variable\\.woff2|dseg7-classic-regular\\.woff2|rubik-scribble-cyrillic\\.woff2|rubik-scribble-latin\\.woff2|shantell-sans-(?:cyrillic|latin)\\.woff2|boot-katana\\.jpg|sensei-style-(?:400|700)\\.woff2}', page)
     app.router.add_post(
-        '/miniapp/dojo/api/{action:admin_tasks|admin_save|admin_toggle|admin_grant|entry|state|profile|start|circle|collect|tasks|task|upgrades|buy|bank|burn|referrals|vs_private_share|vs_share_result|vs_chats|vs_invite|vs_accept|vs_state|vs_publish|vs_commit|vs_move|vs_rooms|vs_room_create|vs_room_join|vs_room_close|ref_claim|share|daily|daily_claim|chest}',
+        '/miniapp/dojo/api/{action:admin_tasks|admin_save|admin_toggle|admin_grant|entry|state|profile|start|circle|collect|tasks|task|upgrades|buy|bank|burn|referrals|vs_private_share|vs_share_result|vs_chats|vs_invite|vs_accept|vs_state|vs_publish|vs_cancel|vs_commit|vs_move|vs_rooms|vs_room_create|vs_room_join|vs_room_close|ref_claim|share|daily|daily_claim|chest}',
         api)
