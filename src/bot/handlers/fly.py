@@ -92,8 +92,13 @@ class FlyReactionMiddleware(BaseMiddleware):
                     await self.service.db.fly_decisions.update_one({'_id': key}, {'$set': {'status': 'access_lost'}})
                     return result
                 try:
-                    await event.answer(censor_fly_reply(text), parse_mode=None,
-                        reply_parameters=ReplyParameters(message_id=event.message_id, allow_sending_without_reply=False))
+                    from src.core.visuals import Visuals
+                    reply_text = censor_fly_reply(text)
+                    entities = Visuals.diamond_entities(reply_text)
+                    extra = {'entities': entities} if entities else {}
+                    await event.answer(reply_text, parse_mode=None,
+                        reply_parameters=ReplyParameters(message_id=event.message_id, allow_sending_without_reply=False),
+                        **extra)
                 except Exception:
                     # No automatic retries after an ambiguous send: avoid duplicates.
                     await self.service.db.fly_decisions.update_one({'_id': key}, {'$set': {'status': 'send_failed_or_unknown'}})

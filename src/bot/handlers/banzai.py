@@ -10,6 +10,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.exceptions import TelegramBadRequest
 
 from src.core.config import settings
+from src.core.constants import DIAMOND_CUSTOM_EMOJI_ID
 from src.core.container import Container
 from src.core.visuals import Visuals
 from src.bot.parsers.banzai_parser import BanzaiCommandParser
@@ -75,7 +76,11 @@ async def get_banzai_keyboard(data: dict) -> InlineKeyboardMarkup:
     kb = [
         [InlineKeyboardButton(text=f"📍 Чат: {chat_label}", callback_data="banzai_set_chat")],
         [InlineKeyboardButton(text=f"⏱ Длительность: {minutes} мин", callback_data="banzai_set_time")],
-        [InlineKeyboardButton(text=f"💎 Награда: {reward} GRAM", callback_data="banzai_set_reward")],
+        [InlineKeyboardButton(
+            text=f"Награда: {reward} GRAM",
+            callback_data="banzai_set_reward",
+            icon_custom_emoji_id=DIAMOND_CUSTOM_EMOJI_ID,
+        )],
         [InlineKeyboardButton(text="📜 Правила", callback_data="banzai_rules")],
         [InlineKeyboardButton(text="🚀 СТАРТ", callback_data="banzai_start")]
     ]
@@ -188,10 +193,12 @@ async def _handle_status_command(message: Message, service, chat_id: int) -> Non
 
     lines = [
         f"⏱ До победы: {remain_min:02d}:{remain_s:02d}",
-        f"💎 GRAM: {status.get('reward_ton', 0)}",
         "🔄 Окно игры обновляется"
     ]
-    text = _create_frame("⏳ БАНЗАЙ АКТИВЕН", lines)
+    text = (
+        _create_frame("⏳ БАНЗАЙ АКТИВЕН", lines)
+        + f"\n{Visuals.diamond()} <b>GRAM: {status.get('reward_ton', 0)}</b>"
+    )
     await message.answer(text, parse_mode="HTML")
     await service.refresh_window(chat_id, message.bot, force=True)
     await _delete_trigger_safe(message)
@@ -257,7 +264,7 @@ async def _handle_active_game_command(message: Message, service, cmd_obj, chat_i
 
     if cmd_obj.action == BanzaiActionType.SET_REWARD and cmd_obj.reward is not None:
         if await service.update_reward(chat_id, cmd_obj.reward):
-            await message.answer(f"💎 Награда обновлена: {cmd_obj.reward} GRAM")
+            await message.answer(f"{Visuals.diamond()} Награда обновлена: {cmd_obj.reward} GRAM", parse_mode="HTML")
             await service.refresh_window(chat_id, message.bot, force=True)
         else:
             await message.answer("⚠️ Не удалось обновить награду.")
@@ -347,7 +354,7 @@ async def process_set_time(message: Message, state: FSMContext):
 
 @router.callback_query(F.data == "banzai_set_reward", StateFilter(BanzaiStates.settings))
 async def cb_set_reward(callback: CallbackQuery, state: FSMContext):
-    await callback.message.answer("💎 Введите сумму награды в GRAM (например 0.1):")
+    await callback.message.answer(f"{Visuals.diamond()} Введите сумму награды в GRAM (например 0.1):", parse_mode="HTML")
     await state.set_state(BanzaiStates.set_reward)
     await callback.answer()
 
@@ -507,7 +514,7 @@ async def cb_start(callback: CallbackQuery, state: FSMContext, container: Contai
                 f"🚀 <b>БАНЗАЙ ЗАПУЩЕН!</b>\n"
                 f"📍 Чат: {chat_id}\n"
                 f"⏱ Время: {minutes} мин\n"
-                f"💎 Награда: {reward} GRAM",
+                f"{Visuals.diamond()} Награда: {reward} GRAM",
                 parse_mode="HTML"
             )
 

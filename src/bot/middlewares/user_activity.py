@@ -344,7 +344,7 @@ class DefaultNotificationFormatter:
         "common": "🥉",
         "uncommon": "🥈",
         "rare": "🥇",
-        "epic": "💎",
+        "epic": Visuals.diamond(),
         "legendary": "👑",
     }
 
@@ -377,18 +377,22 @@ class DefaultNotificationFormatter:
 
         rewards_str = " ".join(rewards_list)
 
-        name = Visuals.escape(data.name)
+        raw_name = data.name
+        if "💎" in raw_name or data.icon == "💎":
+            raw_name = raw_name.replace("💎", "").strip()
+            emoji = Visuals.diamond()
+        name = Visuals.escape(raw_name)
         description = Visuals.escape(data.description)
 
-        # Line 1: Emoji Name | Rewards
-        line1 = f"{emoji} {name}"
+        # Line 1: Emoji outside <code> so custom <tg-emoji> renders cleanly
+        line1 = name
         if rewards_str:
             line1 += f" | {rewards_str}"
 
         # Line 2: Description
         line2 = description
 
-        return f"<code>{line1}\n{line2}</code>"
+        return f"{emoji} <code>{line1}\n{line2}</code>"
 
     def format_ticket(self, user: User, data: TicketData) -> str:
         """Форматирует уведомление о новом билете."""

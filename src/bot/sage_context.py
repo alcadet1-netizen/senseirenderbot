@@ -92,10 +92,13 @@ def answer_chunks(text, limit=3500):
 
 async def sage_reply(message, text):
     """Never create an orphan answer or retry an ambiguously delivered reply."""
+    from src.core.visuals import Visuals
+    entities = Visuals.diamond_entities(text)
+    extra = {'entities': entities} if entities else {}
     try:
         await message.answer(text, parse_mode=None, protect_content=False,
             reply_parameters=ReplyParameters(message_id=message.message_id, allow_sending_without_reply=False),
-            link_preview_options=LinkPreviewOptions(is_disabled=True))
+            link_preview_options=LinkPreviewOptions(is_disabled=True), **extra)
         return True
     except TelegramAPIError as exc:
         # Includes deleted reply targets, missing topics/chats, access denial,

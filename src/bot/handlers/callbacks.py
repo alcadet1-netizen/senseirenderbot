@@ -468,14 +468,16 @@ async def cb_achievements(query: CallbackQuery, callback_data: MenuCb, container
     if unlocked:
         text += "<b>✅ Открытые:</b>\n"
         for ach in unlocked:
-            text += f"• <b>{ach['name']}</b>\n"
+            ach_name = Visuals.escape(ach['name']).replace('💎', Visuals.diamond())
+            text += f"• <b>{ach_name}</b>\n"
     else:
         text += "У тебя пока нет достижений.\n"
         
     if locked:
         text += "\n<b>🔒 Закрытые (ближайшие):</b>\n"
         for ach in locked[:3]:
-            text += f"• <b>{ach['name']}</b>\n"
+            ach_name = Visuals.escape(ach['name']).replace('💎', Visuals.diamond())
+            text += f"• <b>{ach_name}</b>\n"
             
     back_markup = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="◀️ Назад", callback_data=MenuCb(action="back_to_profile", user_id=query.from_user.id).pack())]

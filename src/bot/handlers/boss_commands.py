@@ -6,6 +6,7 @@ import math
 import asyncio
 import logging
 import random
+import re
 import time
 
 from aiogram import F, Router
@@ -20,7 +21,7 @@ from aiogram.types import (
 )
 
 from src.bot.filters import AdminFilter
-from src.core.constants import BOSS_COOLDOWN_MINUTES, BOSSES
+from src.core.constants import BOSS_COOLDOWN_MINUTES, BOSSES, DIAMOND_EMOJI
 from src.core.container import Container
 from src.core.visuals import Visuals
 
@@ -48,6 +49,34 @@ async def delete_message_delayed(message: Message, delay: int):
         pass
 
 router = Router(name="boss_commands")
+
+BOSS_ZERO_DAMAGE_PHRASES = (
+    "Ты промазал, но воздух ранен!",
+    "Катана рассекла пустоту — сквозняк в нокауте!",
+    "Красивый замах! Жаль, босс стоял в другом месте.",
+    "Комар рядом с боссом поседел, а босс даже не моргнул.",
+    "Пыль на арене в панике, у босса ни царапины!",
+    "Тень босса просит пощады, оригинал не пострадал.",
+    "Мощнейший удар по воздуху — атмосфера треснула!",
+    "Сенсей делает вид, что это был тактический финт.",
+    "Эпичный свист клинка! Зрители аплодируют, босс зевает.",
+    "Удар ушёл в молоко — зато стойка просто загляденье!",
+    "Муха на плече босса увернулась вместе с ним.",
+    "Ты так грозно промахнулся, что ветер ушёл в глухую оборону!",
+)
+
+BOSS_UNLUCKY_PAYOUT_PHRASES = (
+    "Тебе не повезло — в сундуке с бонусом гуляет только ветер!",
+    "Тебе не повезло: монетка блеснула и укатилась в закат.",
+    "Увы, тебе не повезло — казна додзё показала дно!",
+    "Тебе не повезло: духи удачи развели руками, бонуса нет.",
+    "Почти джекпот, но тебе не повезло — мешок Сенсея пуст!",
+    "Тебе не повезло: бонусный GRAM подмигнул и испарился в тумане.",
+    "Эх, тебе не повезло — сокровищница закрылась прямо перед носом!",
+    "Сенсей заглянул в пул наград и вздохнул: сегодня тебе не повезло!",
+    "Фортуна улыбнулась и передумала — тебе не повезло, без бонуса!",
+    "Тебе не повезло: голубь с наградой улетел не туда.",
+)
 
 
 def get_boss_keyboard():
@@ -313,29 +342,16 @@ async def process_boss_attack(event: CallbackQuery | Message, container: Contain
     if result == "dead":
         msg = "❌ Босс уже мёртв!"
         if is_callback:
-            return await safe_answer(event, msg, show_alert=True)
+            await safe_answer(event, msg, show_alert=True)
         return
 
     if result == "evaded":
-        msg = "💨 Босс увернулся от атаки!"
-        if is_callback:
-             await safe_answer(event, msg, show_alert=True)
-        else:
-             m = await event.answer(msg)
-             await asyncio.sleep(2)
-             try:
-                 await m.delete()
-             except Exception:
-                 pass
+        actual_dmg = 0
 
-        # Update message to show "Miss" in log
-        from src.services.boss_runtime import refresh_boss
-        await refresh_boss(event.bot, container)
-        return
-
-    # Result is "hit" or "killed"
-    # Only confirmed transfers are announced. Rejected or ambiguous transfers
-    # remain recorded for reconciliation by the reward service, not in chat.
+    # Result is "hit", "killed", or 0-damage miss ("evaded").
+    # Only confirmed transfers are announced as payouts; unconfirmed transfers or
+    # exhausted pools show a humorous "unlucky" line while remaining recorded for
+    # reconciliation by the reward service.
     user_display = Visuals.escape(user.username or user.full_name or f"User {user_id}")
     if user.username:
         user_mention = f"@{user.username}"
@@ -346,6 +362,9 @@ async def process_boss_attack(event: CallbackQuery | Message, container: Contain
         alert_text = f"⚡ Ульта · {user_mention} · <b>−{actual_dmg} HP</b>"
     else:
         alert_text = f"⚔️ {user_mention} · <b>−{actual_dmg} HP</b>"
+
+    if actual_dmg <= 0:
+        alert_text += f"\n💨 {random.choice(BOSS_ZERO_DAMAGE_PHRASES)}"
 
     if not is_ult and actual_dmg >= 20 and player_level >= 5:
         try:
@@ -358,13 +377,11 @@ async def process_boss_attack(event: CallbackQuery | Message, container: Contain
                 event_key = f"cb:{event.id}" if is_callback else f"msg:{origin.chat.id}:{origin.message_id}"
                 payout = await award_boss_gram(container, state, user_id, reward_amount, event_key)
                 if payout == 'confirmed':
-                    alert_text += f"\n💎 <b>LUCKY HIT!</b> +{reward_amount} GRAM — xRocket подтвердил перевод."
-                elif payout in ('rejected', 'needs_review'):
-                    alert_text += ("\nGRAM: xRocket отклонил перевод." if payout == 'rejected' else
-                                   "\nGRAM: подтверждение не получено. Нужна сверка.")
-                    logger.warning("Boss GRAM receipt requires reconciliation: user=%s status=%s", user_id, payout)
-                elif payout == 'pool_exhausted':
-                    alert_text += "\nGRAM: резерв боя не выделен. Перевод не отправлен."
+                    alert_text += f"\n{DIAMOND_EMOJI} <b>LUCKY HIT!</b> +{reward_amount} GRAM — xRocket подтвердил перевод."
+                elif payout in ('pool_exhausted', 'rejected', 'needs_review'):
+                    alert_text += f"\n🎲 {random.choice(BOSS_UNLUCKY_PAYOUT_PHRASES)}"
+                    if payout in ('rejected', 'needs_review'):
+                        logger.warning("Boss GRAM receipt requires reconciliation: user=%s status=%s", user_id, payout)
         except Exception:
             # The hit was already applied. Never retry an ambiguous payout or
             # suppress its damage message because a reward lookup/transfer failed.
@@ -372,16 +389,19 @@ async def process_boss_attack(event: CallbackQuery | Message, container: Contain
 
     # Send hit result + GRAM reward announcement as ONE message in the chat
     # (kept in chat — not auto-deleted, so players can see the outcome)
+    callback_answered = False
     if alert_text:
         try:
             await event.bot.send_message(chat_id, alert_text, parse_mode="HTML")
         except Exception as e:
             logger.error(f"[BOSS GRAM] user={user_id} failed to send chat message: {e}")
             if is_callback:
-                await safe_answer(event, alert_text)
+                plain_alert = re.sub(r"<[^>]+>", "", alert_text)[:200]
+                await safe_answer(event, plain_alert, show_alert=True)
+                callback_answered = True
 
     # Acknowledge callback to remove loading state on button
-    if is_callback:
+    if is_callback and not callback_answered:
         await safe_answer(event)
 
     # One authoritative card; no duplicate phase/victory announcements.
