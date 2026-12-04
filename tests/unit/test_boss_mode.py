@@ -201,9 +201,16 @@ async def test_boss_attack_only_announces_confirmed_gram(callback, payout, caplo
     assert text.startswith('⚔️ @Ronin · <b>−25 HP</b>')
     if payout == 'confirmed':
         assert text == ('⚔️ @Ronin · <b>−25 HP</b>\n'
-                        '💎 <b>LUCKY HIT!</b> +0.0123 GRAM — xRocket подтвердил перевод.')
+                        '<tg-emoji emoji-id="5852866068720127606">💎</tg-emoji> '
+                        '<b>LUCKY HIT!</b> +0.0123 GRAM — xRocket подтвердил перевод.')
     elif payout in ('pool_exhausted', 'rejected', 'needs_review'):
-        assert 'GRAM:' in text and 'подтвердил перевод' not in text
+        lines = text.splitlines()
+        assert len(lines) == 2
+        assert lines[0] == '⚔️ @Ronin · <b>−25 HP</b>'
+        assert lines[1].startswith('🎲 ')
+        assert lines[1][2:] in commands.BOSS_UNLUCKY_PAYOUT_PHRASES
+        assert 'не повезло' in lines[1].lower()
+        assert 'подтвердил перевод' not in text
     else:
         assert text == '⚔️ @Ronin · <b>−25 HP</b>'
     assert 'Дырявый' not in text and 'провер' not in text
@@ -232,3 +239,154 @@ async def test_boss_attack_without_payout_still_reports_damage(reason):
     assert text == ('⚡ Ульта · @Ronin · <b>−25 HP</b>' if reason == 'ult'
                     else f"⚔️ @Ronin · <b>−{19 if reason == 'low_damage' else 25} HP</b>")
     award.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('callback', [False, True])
+@pytest.mark.parametrize('result_type', ['hit', 'evaded'])
+async def test_boss_zero_damage_hit_shows_zero_hp_and_funny_miss_phrase(callback, result_type):
+    commands, event, container, bot = boss_attack_fixture(is_callback=callback, damage=0, result=result_type)
+    with (patch.object(commands, 'CallbackQuery', FakeBossCallback),
+          patch('src.services.boss_reward_service.award_boss_gram', new_callable=AsyncMock) as award,
+          patch('src.services.boss_runtime.refresh_boss', new_callable=AsyncMock) as refresh):
+        await commands.process_boss_attack(event, container, is_ult=False)
+    text = bot.send_message.await_args.args[1]
+    lines = text.splitlines()
+    assert len(lines) == 2
+    assert lines[0] == '⚔️ @Ronin · <b>−0 HP</b>'
+    assert lines[1].startswith('💨 ')
+    assert lines[1][2:] in commands.BOSS_ZERO_DAMAGE_PHRASES
+    award.assert_not_awaited()
+    refresh.assert_awaited_once_with(bot, container, force=False)
+    if callback:
+        event.answer.assert_awaited_once()
+
+
+def test_boss_funny_phrase_sets_are_html_safe_and_match_tone():
+    from src.bot.handlers.boss_commands import (
+        BOSS_UNLUCKY_PAYOUT_PHRASES,
+        BOSS_ZERO_DAMAGE_PHRASES,
+    )
+    assert "Ты промазал, но воздух ранен!" in BOSS_ZERO_DAMAGE_PHRASES
+    assert len(BOSS_ZERO_DAMAGE_PHRASES) >= 8
+    assert len(BOSS_UNLUCKY_PAYOUT_PHRASES) >= 8
+    for phrase in (*BOSS_ZERO_DAMAGE_PHRASES, *BOSS_UNLUCKY_PAYOUT_PHRASES):
+        assert phrase and not any(ch in phrase for ch in '<>&')
+        assert 'подтвердил перевод' not in phrase
+        assert 'провер' not in phrase.lower()
+        assert 'дырявый' not in phrase.lower()
+    for phrase in BOSS_UNLUCKY_PAYOUT_PHRASES:
+        assert 'не повезло' in phrase.lower()
+
+
+@pytest.mark.asyncio
+async def test_boss_service_evasion_sets_zero_damage_and_dodge_flag():
+    from src.services.boss_service import BossService
+    bid = next(iter(BOSSES))
+    state = {
+        '_id': 'boss_state', 'boss_id': bid, 'battle_id': 'b1',
+        'hp': 500, 'max_hp': 500, 'shield': 15, 'max_shield': 15,
+        'break_until': 0.0, 'start_time': 100.0, 'deadline': None,
+        'hits': {}, 'cooldowns': {}, 'battle_log': [], 'combo_count': 2,
+        'last_combo_time': 0.0, 'weakness_until': 0.0,
+        'is_dead': False, 'is_expired': False,
+    }
+    db = NS(boss_state=NS(find_one=AsyncMock(return_value=state), update_one=AsyncMock()),
+            boss_ult_cooldowns=NS(), boss_settings=NS())
+    service = BossService(NS(database=db))
+    with patch('src.services.boss_service.random.random', return_value=0.01):
+        res = await service.attack_boss(7, 'Ronin', 25, is_ult=False, expected_battle='b1')
+    assert res.result_type == 'hit'
+    assert res.actual_damage == 0
+    assert res.is_dodge is True
+    assert state['hp'] == 500
+
+
+@pytest.mark.asyncio
+async def test_premium_diamond_emoji_replaces_standard_diamond_across_all_surfaces():
+    from aiogram.types import User
+    from src.core.constants import DIAMOND_CUSTOM_EMOJI_ID, DIAMOND_EMOJI
+    from src.core.visuals import Visuals
+    from src.bot.handlers.roulette import PREMIUM_EMOJIS
+    from src.bot.handlers.fire import FIRE_EMOJI_POOL
+    from src.bot.handlers.banzai import get_banzai_keyboard
+    from src.bot.handlers.donate import show_donate_menu
+    from src.bot.middlewares.user_activity import AchievementData, DefaultNotificationFormatter
+    from src.bot.presenters.banzai_presenter import BanzaiPresenter
+    from src.bot.presenters.boss_presenter import BossPresenter
+    from src.domain.boss.resources import get_boss_list_keyboard
+    from src.services.digest_service import DigestService
+    from src.texts.phrases import SENSEI_PHRASES
+    from src.texts.easter_eggs import EASTER_EGGS
+    from src.texts.reminders import CLASSIC_INACTIVE_PHRASES
+
+    assert DIAMOND_CUSTOM_EMOJI_ID == "5852866068720127606"
+    assert DIAMOND_EMOJI == '<tg-emoji emoji-id="5852866068720127606">💎</tg-emoji>'
+    assert Visuals.diamond() == DIAMOND_EMOJI
+    assert PREMIUM_EMOJIS["jackpot"] == [DIAMOND_EMOJI]
+    assert DIAMOND_EMOJI in FIRE_EMOJI_POOL and "💎" not in FIRE_EMOJI_POOL
+
+    caption = BossPresenter.render_boss_caption(
+        dict(boss_id="diamond_hands", hp=500, max_hp=500, hits={}, battle_log=[])
+    )
+    assert DIAMOND_EMOJI in caption
+
+    banzai_html = BanzaiPresenter.render_game_interface(
+        remaining_seconds=120,
+        duration_minutes=5,
+        leader_name="@king",
+        is_finished=False,
+        reward_ton=0.5,
+        contenders=[("@king", 1000)],
+        elapsed_seconds=30,
+    )
+    assert DIAMOND_EMOJI in banzai_html
+    assert "💎" not in banzai_html.replace(DIAMOND_EMOJI, "")
+    assert DIAMOND_EMOJI not in banzai_html.split("</pre>")[0]
+
+    # InlineKeyboardButton icon_custom_emoji_id across boss, banzai, and donate
+    boss_btns = [b for row in get_boss_list_keyboard().inline_keyboard for b in row]
+    assert any(b.model_dump().get("icon_custom_emoji_id") == DIAMOND_CUSTOM_EMOJI_ID and "💎" not in b.text for b in boss_btns)
+
+    banzai_game_btns = [b for row in BanzaiPresenter.get_game_keyboard(-1001, active=True, is_private=True).inline_keyboard for b in row]
+    assert sum(1 for b in banzai_game_btns if b.model_dump().get("icon_custom_emoji_id") == DIAMOND_CUSTOM_EMOJI_ID) == 2
+
+    banzai_settings_btns = [b for row in (await get_banzai_keyboard({"reward": 1})).inline_keyboard for b in row]
+    assert any(b.model_dump().get("icon_custom_emoji_id") == DIAMOND_CUSTOM_EMOJI_ID for b in banzai_settings_btns)
+
+    donate_msg = NS(answer=AsyncMock())
+    await show_donate_menu(donate_msg, container=None, user=NS(id=7))
+    donate_kb = donate_msg.answer.await_args.kwargs["reply_markup"]
+    donate_btns = [b for row in donate_kb.inline_keyboard for b in row]
+    assert any(b.model_dump().get("icon_custom_emoji_id") == DIAMOND_CUSTOM_EMOJI_ID for b in donate_btns)
+
+    # Achievement unlock notification puts custom emoji outside <code>
+    ach_html = DefaultNotificationFormatter().format_achievement(
+        User(id=7, is_bot=False, first_name="Ronin"),
+        AchievementData(id="rich", name="💎 Богач", description="Накопи 10 000 монет", xp_reward=500, coin_reward=0, rarity="common"),
+    )
+    assert ach_html.startswith(DIAMOND_EMOJI)
+    assert "💎" not in ach_html.replace(DIAMOND_EMOJI, "")
+
+    # Plain-text UTF-16 custom_emoji entities (including astral emoji offsets) in DigestService
+    sample = "Привет 🌍!\n💎 ЦИТАТА ДНЯ: Алмазы 💎 вечны"
+    ents = Visuals.diamond_entities(sample)
+    assert len(ents) == 2
+    encoded = sample.encode("utf-16-le")
+    for ent in ents:
+        assert encoded[ent.offset * 2 : (ent.offset + ent.length) * 2].decode("utf-16-le") == "💎"
+        assert ent.custom_emoji_id == DIAMOND_CUSTOM_EMOJI_ID
+
+    bot_mock = NS(send_message=AsyncMock())
+    svc = object.__new__(DigestService)
+    await svc._send_long_message(bot_mock, -1001, sample)
+    send_kwargs = bot_mock.send_message.await_args.kwargs
+    assert send_kwargs["parse_mode"] is None
+    assert len(send_kwargs["entities"]) == 2
+    assert all(e.custom_emoji_id == DIAMOND_CUSTOM_EMOJI_ID for e in send_kwargs["entities"])
+
+    assert any(DIAMOND_EMOJI in s for s in SENSEI_PHRASES)
+    assert any(DIAMOND_EMOJI in s for s in CLASSIC_INACTIVE_PHRASES)
+    assert any(DIAMOND_EMOJI in s for vals in EASTER_EGGS.values() for s in vals)
+
+

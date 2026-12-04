@@ -3,7 +3,7 @@ Boss resources: phrases, intros, etc.
 """
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-from src.core.constants import BOSSES
+from src.core.constants import BOSSES, DIAMOND_CUSTOM_EMOJI_ID
 
 
 # Boss introduction phrases
@@ -58,9 +58,15 @@ def get_boss_list_keyboard() -> InlineKeyboardMarkup:
     for boss_id, boss_info in BOSSES.items():
         # Create callback data string matching BossEditorCallback format: boss_edit:set_boss:<boss_id>
         callback_data = f"boss_edit:set_boss:{boss_id}"
+        name = boss_info['name']
+        extra_kwargs = {}
+        if name.startswith("💎"):
+            name = name.lstrip("💎").strip()
+            extra_kwargs["icon_custom_emoji_id"] = DIAMOND_CUSTOM_EMOJI_ID
         button = InlineKeyboardButton(
-            text=boss_info['name'],
-            callback_data=callback_data
+            text=name,
+            callback_data=callback_data,
+            **extra_kwargs,
         )
         row.append(button)
 

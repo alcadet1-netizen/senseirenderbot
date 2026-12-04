@@ -1122,10 +1122,10 @@ class BanzaiService:
                             f"💰 +{BANZAI_PRIZE_COINS:,.0f} Coins"
                             + ("" if payout.get("success") else " (банк пуст)"), w),
                     ]
-                    if reward_ton > 0:
-                        lines.append(Visuals.frame_line_left(f"💎 +{reward_ton} GRAM", w))
                     lines.append(Visuals.frame_bottom_left(w))
                     text = "<pre>\n" + "\n".join(lines) + "\n</pre>"
+                    if reward_ton > 0:
+                        text += f"\n{Visuals.diamond()} <b>+{reward_ton} GRAM</b>"
                     await bot.send_message(int(winner_id), text, parse_mode="HTML")
                 except Exception:
                     pass

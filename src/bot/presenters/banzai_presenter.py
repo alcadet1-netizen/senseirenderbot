@@ -9,6 +9,7 @@ from typing import Optional, Dict
 from aiogram import Bot
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, Message
 
+from src.core.constants import DIAMOND_CUSTOM_EMOJI_ID
 from src.core.visuals import Visuals
 
 class BanzaiPresenter:
@@ -43,8 +44,16 @@ class BanzaiPresenter:
                     InlineKeyboardButton(text="📜 Правила", callback_data=f"banzai:rules:{chat_id}"),
                 ],
                 [
-                    InlineKeyboardButton(text="💎 +0.1 GRAM", callback_data=f"banzai:reward:add:0.1:{chat_id}"),
-                    InlineKeyboardButton(text="💎 -0.1 GRAM", callback_data=f"banzai:reward:sub:0.1:{chat_id}"),
+                    InlineKeyboardButton(
+                        text="+0.1 GRAM",
+                        callback_data=f"banzai:reward:add:0.1:{chat_id}",
+                        icon_custom_emoji_id=DIAMOND_CUSTOM_EMOJI_ID,
+                    ),
+                    InlineKeyboardButton(
+                        text="-0.1 GRAM",
+                        callback_data=f"banzai:reward:sub:0.1:{chat_id}",
+                        icon_custom_emoji_id=DIAMOND_CUSTOM_EMOJI_ID,
+                    ),
                 ],
             ]
         else:
@@ -158,12 +167,12 @@ class BanzaiPresenter:
             Visuals.frame_line_left("🎫 1 Билет + 500 Coins", width),
         ])
 
-        if reward_ton > 0:
-            lines.append(Visuals.frame_line_left(f"💎 {reward_ton} GRAM", width))
-
         lines.append(Visuals.frame_bottom_left(width))
 
-        return "<pre>\n" + "\n".join(lines) + "\n</pre>"
+        rendered = "<pre>\n" + "\n".join(lines) + "\n</pre>"
+        if reward_ton > 0:
+            rendered += f"\n{Visuals.diamond()} <b>{reward_ton} GRAM</b>"
+        return rendered
 
     @staticmethod
     def render_dm_final_reminder(is_leader: bool = False) -> str:

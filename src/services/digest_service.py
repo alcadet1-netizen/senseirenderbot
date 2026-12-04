@@ -533,10 +533,14 @@ class DigestService:
 
     async def _send_long_message(self, bot: Bot, chat_id: int, text: str):
         """Отправка длинного сообщения частями"""
+        from src.core.visuals import Visuals
         # Preserve paragraph breaks where possible; a single long line also fits.
         while text:
             end = len(text) if len(text) <= 4000 else text.rfind('\n', 1, 4000) + 1 or 4000
-            await bot.send_message(chat_id, text[:end], parse_mode=None)
+            chunk = text[:end]
+            entities = Visuals.diamond_entities(chunk)
+            extra = {"entities": entities} if entities else {}
+            await bot.send_message(chat_id, chunk, parse_mode=None, **extra)
             text = text[end:]
             if text:
                 await asyncio.sleep(0.5)

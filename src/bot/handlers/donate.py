@@ -9,6 +9,7 @@ from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandObject
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice, Update
 
+from src.core.constants import DIAMOND_CUSTOM_EMOJI_ID
 from src.services.star_coin_service import StarCoinService, PACKAGES, PREFIX, valid
 from src.services.hedgehog_service import GameError
 from src.texts.payment_thanks import payment_thanks
@@ -43,7 +44,11 @@ async def show_donate_menu(message, container, user):
             return
     buttons = [[InlineKeyboardButton(text=f'{stars} ⭐ · {PACKAGES[stars]:,} Coin'.replace(',', ' '),
                     callback_data=f'coinbuy:{stars}') for stars in list(PACKAGES)[row:row+2]] for row in (0, 2)]
-    buttons.append([InlineKeyboardButton(text='💎 Поддержать через xRocket', url=XROCKET_URL)])
+    buttons.append([InlineKeyboardButton(
+        text='Поддержать через xRocket',
+        url=XROCKET_URL,
+        icon_custom_emoji_id=DIAMOND_CUSTOM_EMOJI_ID,
+    )])
     buttons.append([InlineKeyboardButton(text='🛟 Помощь с оплатой', callback_data='coinhelp')])
     await message.answer(
         '⭐ SenseiCoin за Telegram Stars\n\n'

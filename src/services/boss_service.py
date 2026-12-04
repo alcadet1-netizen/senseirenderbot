@@ -544,6 +544,7 @@ class BossService:
                 result_type,
                 actual_damage,
                 event,
+                is_dodge=is_evaded,
                 combo_count=combo_count,
                 is_weakness=is_weakness_active,
                 is_break=is_break_active

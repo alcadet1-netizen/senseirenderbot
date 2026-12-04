@@ -117,7 +117,7 @@ PREMIUM_EMOJIS = {
     "1st": ['<tg-emoji emoji-id="5440539497383087970">🥇</tg-emoji>'],
     "2nd": ['<tg-emoji emoji-id="5447203607294265305">🥈</tg-emoji>'],
     "3rd": ['<tg-emoji emoji-id="5453902265922376865">🥉</tg-emoji>'],
-    "jackpot": ['💎', '<tg-emoji emoji-id="5215568478957738228">💎</tg-emoji>'], # Standard + placeholder, user didn't give distinct premium jewel, using standard for now or mixing
+    "jackpot": [Visuals.diamond()],
     "sad": [
         '<tg-emoji emoji-id="5265244397221482932">😢</tg-emoji>',
         '<tg-emoji emoji-id="5323791480140079318">😢</tg-emoji>',

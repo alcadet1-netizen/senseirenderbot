@@ -2,7 +2,7 @@
 import html
 import time
 from datetime import datetime, timezone
-from src.core.constants import BOSSES, BOSS_COOLDOWN_MINUTES
+from src.core.constants import BOSSES, BOSS_COOLDOWN_MINUTES, DIAMOND_EMOJI
 
 
 def clean(value, limit=32):
@@ -13,7 +13,7 @@ class BossPresenter:
     @classmethod
     def render_boss_caption(cls, state, last_action=None, boss_phrase=None):
         config = BOSSES.get(state['boss_id'], {})
-        name = clean(config.get('name', 'Босс'), 48)
+        name = clean(config.get('name', 'Босс'), 48).replace('💎', DIAMOND_EMOJI)
         hits = state.get('hits') or {}
         lines = [f'👹 <b>{name}</b>']
         settlement = state.get('settlement')

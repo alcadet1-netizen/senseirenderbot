@@ -481,7 +481,7 @@ class SenseiCheckPresenter:
             f"├ 🛡 <b>Капча:</b> {cpt_display}\n"
             f"├ 🤝 <b>Реферальные:</b> {ref_pct}%\n"
             f"└ 💬 <b>Медиа и текст:</b> {content_txt}\n\n"
-            f"💎 <b>ИТОГО: {total} GRAM</b>\n\n"
+            f"{Visuals.diamond()} <b>ИТОГО: {total} GRAM</b>\n\n"
             f"<i>Настройте чек с помощью кнопок или сразу жмите «Создать».</i>"
         )
     # ==================== ULTIMATE МЕНЮ ====================

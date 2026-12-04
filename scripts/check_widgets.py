@@ -15,7 +15,8 @@ TOOLS = CACHE / 'widget-tools'
 COMMIT = 'd6f39f3bc9a126aa418a1ac74825d84d6144183e'  # v0.6.0
 DEPS = ['esbuild@0.28.2', 'tsx@4.23.15', 'quickjs-emscripten-core@0.32.0',
         'css-tree@3.2.1', 'linkedom@0.18.13', 'parse5@8.0.0',
-        '@jitl/quickjs-ffi-types@0.32.0']
+        '@jitl/quickjs-ffi-types@0.32.0', 'dom-serializer@3.1.1', 'entities@8.1.0',
+        'domutils@4.0.2']
 
 
 def run(*args):

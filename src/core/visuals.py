@@ -8,7 +8,14 @@ import random
 import hashlib
 from typing import List, Dict, Any, Tuple, Sequence, Optional
 
-from src.core.constants import EXCHANGE_COINS_TO_TICKET, EXCHANGE_TICKET_TO_COINS, TOTAL_EMISSION_CAP, PLAYER_GUIDE_URL
+from src.core.constants import (
+    DIAMOND_CUSTOM_EMOJI_ID,
+    DIAMOND_EMOJI,
+    EXCHANGE_COINS_TO_TICKET,
+    EXCHANGE_TICKET_TO_COINS,
+    PLAYER_GUIDE_URL,
+    TOTAL_EMISSION_CAP,
+)
 
 
 def _clamp_int(n: int, lo: int, hi: int) -> int:
@@ -71,7 +78,7 @@ class Visuals:
         "увёл приз из-под носа! 👃",
         "выхватил первенство! 🤺",
         "утащил лавры! 🌿",
-        "прикарманил выигрыш! 💎",
+        f"прикарманил выигрыш! {DIAMOND_EMOJI}",
         "захапал корону! 🤑",
         "слямзил победу! 😏",
         "умыкнул трофей! 🏅",
@@ -387,6 +394,36 @@ class Visuals:
     @staticmethod
     def fire() -> str:
         return "🔥"
+
+    @staticmethod
+    def diamond_raw() -> str:
+        return "💎"
+
+    @staticmethod
+    def diamond() -> str:
+        return DIAMOND_EMOJI
+
+    @staticmethod
+    def diamond_entities(text: str):
+        """Build custom_emoji MessageEntity list for every '💎' in plain text."""
+        if not text or "💎" not in text:
+            return []
+        from aiogram.types import MessageEntity
+        entities = []
+        start = 0
+        while True:
+            idx = text.find("💎", start)
+            if idx == -1:
+                break
+            utf16_offset = len(text[:idx].encode("utf-16-le")) // 2
+            entities.append(MessageEntity(
+                type="custom_emoji",
+                offset=utf16_offset,
+                length=2,
+                custom_emoji_id=DIAMOND_CUSTOM_EMOJI_ID,
+            ))
+            start = idx + 1
+        return entities
 
     @staticmethod
     def bomb() -> str:
