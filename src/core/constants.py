@@ -392,13 +392,25 @@ BOSSNY_BOSS_ID = "ded_hashblade"
 # автор удара получает подарок-сундуки. Счётчик сбрасывается — цикл заново.
 BOSSNY_CHIME_STEPS = 12
 BOSSNY_FREEZE_SECONDS = 30
-BOSSNY_MIDNIGHT_CHESTS = 5
+BOSSNY_MIDNIGHT_CHESTS = 3
 # Случайные дары за удар (не каждому): сундуки CHANCE и Coin-бонус.
 BOSSNY_CHEST_CHANCE = 0.30
 BOSSNY_CHEST_MAX = 3
 BOSSNY_COIN_CHANCE = 0.25
 BOSSNY_COIN_MIN = 50
 BOSSNY_COIN_MAX = 500
+# «Подарок под ёлкой»: после успешного удара случайно появляется сообщение
+# с кнопкой; первый нажавший за BOSSNY_GIFT_LIFETIME секунд забирает приз:
+# билет / 1-2 сундука / +0.1-0.5 см к катане. Не чаще раза в BOSSNY_GIFT_GAP.
+BOSSNY_GIFT_CHANCE = 0.18
+BOSSNY_GIFT_GAP_SECONDS = 120
+BOSSNY_GIFT_LIFETIME = 30
+BOSSNY_GIFT_TICKET_CHANCE = 0.40
+BOSSNY_GIFT_CHEST_CHANCE = 0.30
+BOSSNY_GIFT_CHESTS_MIN = 1
+BOSSNY_GIFT_CHESTS_MAX = 2
+BOSSNY_GIFT_KATANA_MIN = 0.1
+BOSSNY_GIFT_KATANA_MAX = 0.5
 
 # ДОСТИЖЕНИЯ
 ACHIEVEMENTS: Dict[str, Dict] = {

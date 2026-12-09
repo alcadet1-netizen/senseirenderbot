@@ -468,6 +468,16 @@ async def process_boss_attack(event: CallbackQuery | Message, container: Contain
         except Exception:
             logger.exception("bossny extras failed; hit and card unaffected")
 
+    # 🎄 Случайный «подарок под ёлкой»: сообщение с кнопкой на 30 секунд.
+    # Решение о спавне принято в locked-бое (gift_due), здесь — публикация.
+    if getattr(result_obj, "gift_due", False):
+        try:
+            from src.services.bossny_service import spawn_gift
+            await spawn_gift(event.bot, container, chat_id, state)
+        except Exception:
+            # Бой и награды важнее подарка: спавн best-effort.
+            logger.exception("bossny gift spawn failed")
+
     # Send hit result + GRAM reward announcement as ONE message in the chat
     # (kept in chat — not auto-deleted, so players can see the outcome)
     callback_answered = False
@@ -498,3 +508,34 @@ async def hit_boss(callback: CallbackQuery, container: Container):
 async def ult_boss(callback: CallbackQuery):
     # Retire buttons already published by an earlier build; do not execute ult.
     await safe_answer(callback, "Ульта вызывается сообщением «ульта» или /ulta.", show_alert=True)
+
+
+@router.callback_query(F.data.startswith("bossny_gift:"))
+async def claim_bossny_gift(callback: CallbackQuery, container: Container):
+    """Первый нажавший забирает подарок; остальным — честный отказ."""
+    if callback.from_user is None or callback.from_user.is_bot:
+        await safe_answer(callback)
+        return
+    gift_id = (callback.data or "")[len("bossny_gift:"):]
+    if not gift_id:
+        await safe_answer(callback)
+        return
+    from src.services.bossny_service import claim_gift
+    try:
+        status, alert, doc = await claim_gift(container, gift_id, callback.from_user)
+    except Exception:
+        logger.exception("bossny gift claim failed gift=%s", gift_id)
+        await safe_answer(callback, "Подарок недоступен, попробуй позже.", show_alert=True)
+        return
+    await safe_answer(callback, alert, show_alert=True)
+    if status == "claimed" and doc:
+        from src.core.visuals import Visuals
+        name = Visuals.escape(doc.get("claimed_name") or "игрок")
+        from src.services.bossny_service import CLAIMED_TEXT
+        try:
+            await callback.bot.edit_message_text(
+                CLAIMED_TEXT.format(name=name),
+                chat_id=doc["chat_id"], message_id=doc["message_id"],
+                reply_markup=None)
+        except Exception:
+            logger.debug("Gift claim edit failed gift=%s", gift_id, exc_info=True)

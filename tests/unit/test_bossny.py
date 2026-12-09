@@ -1,4 +1,5 @@
 """🎄 /senseibossny «Дед Хэшблейд»: куранты, случайные дары, анимация."""
+import asyncio
 import copy
 import time
 from types import SimpleNamespace as NS
@@ -218,6 +219,8 @@ class Collection:
                     return False
                 if '$gte' in value and (actual is None or actual < value['$gte']):
                     return False
+                if '$gt' in value and (actual is None or actual <= value['$gt']):
+                    return False
             elif actual != value:
                 return False
         return True
@@ -244,20 +247,46 @@ class Collection:
     async def insert_one(self, doc, **kw):
         self.docs[doc['_id']] = copy.deepcopy(doc)
 
+    async def find_one_and_update(self, query, changes, upsert=False, **kw):
+        doc = self._find(query)
+        if doc is None:
+            if not upsert or not kw.get('return_document', False):
+                return None
+            doc = {k: v for k, v in query.items() if not isinstance(v, dict)}
+            self.docs[doc.get('_id', doc.get('id', len(self.docs)))] = doc
+        for key, val in changes.get('$inc', {}).items():
+            doc[key] = doc.get(key, 0) + val
+        for key, val in changes.get('$set', {}).items():
+            doc[key] = val
+        return copy.deepcopy(doc)
+
 
 def make_container(user_id=7):
+    users = Collection([{'_id': user_id, 'id': user_id, 'coins': 0, 'username': 'u'}])
     db = NS(
-        users=Collection([{'_id': user_id, 'id': user_id, 'coins': 0, 'username': 'u'}]),
+        users=users,
         bank=Collection([{'_id': 'single', 'coins': 10_000}]),
         transactions=Collection(),
         dojo_daily=Collection(),
         dojo_admin_chest_grants=Collection(),
         boss_media=Collection(),
+        bossny_gifts=Collection(),
+        tickets=Collection(),
+        counters=Collection(),
         paid_pet_orders=Collection(),
         paid_pet_payments=Collection(),
         paid_pet_days=Collection(),
     )
-    return NS(mongo_client=NS(database=db)), db
+    from src.services.user_service import UserService
+    user_service = UserService.__new__(UserService)
+    user_service.users = users
+    from src.services.lottery_service import LotteryService
+    lottery = LotteryService.__new__(LotteryService)
+    lottery.db = db
+    lottery.users = users
+    lottery.tickets = db.tickets
+    return NS(mongo_client=NS(database=db), user_service=user_service,
+              lottery_service=lottery), db
 
 
 @pytest.fixture
@@ -358,7 +387,7 @@ async def test_midnight_gift_is_guaranteed_and_themed(fake_transactions):
     lines = await grant_midnight_gift(container, seasonal_state(), 7, 12)
     assert len(lines) == 1
     assert 'БОЙ КУРАНТОВ' in lines[0] and 'урон ×2' in lines[0]
-    assert f'+{BOSSNY_MIDNIGHT_CHESTS} сундуков' in lines[0]
+    assert f'+{BOSSNY_MIDNIGHT_CHESTS} сундука' in lines[0]
     assert db.dojo_daily.docs[7]['chests'] == BOSSNY_MIDNIGHT_CHESTS
 
 
@@ -368,3 +397,184 @@ def test_russian_chest_pluralization():
     assert chest_word(2) == 'сундука' and chest_word(3) == 'сундука'
     assert chest_word(5) == 'сундуков' and chest_word(11) == 'сундуков'
     assert chest_word(12) == 'сундуков' and chest_word(21) == 'сундук'
+
+
+# ═══ 🎄 «Подарок под ёлкой»: спавн, кнопка, claim ═══
+
+def _gift_rng(monkeypatch, seq=(0.5, 0.01, 0.5)):
+    """Управляемый random боя. boss_service и bossny_service импортируют
+    ОДИН модуль random, поэтому патчим его глобально.
+
+    Удар = 3 броска по порядку кода: уворот (0.5 нет) → дроп подарка
+    (0.01 < BOSSNY_GIFT_CHANCE — да) → слабость (0.5 нет).
+    """
+    import itertools
+    import random as random_module
+    cycle = itertools.cycle(seq).__next__
+    monkeypatch.setattr(random_module, "random", cycle)
+    monkeypatch.setattr(random_module, "randint", lambda a, b: a)
+    monkeypatch.setattr(random_module, "uniform", lambda a, b: round(a + 0.1, 1))
+
+
+def _constant_rng(monkeypatch, value):
+    """Фиксированный random для роллов призов (боевые броски не участвуют)."""
+    import random as random_module
+    monkeypatch.setattr(random_module, "random", lambda: value)
+    monkeypatch.setattr(random_module, "randint", lambda a, b: a)
+
+
+@pytest.mark.asyncio
+async def test_gift_drop_respects_chance_and_gap(rng_controllable, monkeypatch):
+    """Дроп только после успешных ударов, не чаще раза в 2 минуты.
+
+    Броски задаются очередью по коду: уворот → дроп (если gap прошёл) →
+    слабость. При активном gap бросок на дроп не делается вовсе.
+    """
+    import collections
+    import random as random_module
+
+    service = make_boss_service()
+    doc, find_one, update_one = seasonal_hits()
+    service.boss_state.find_one = find_one
+    service.boss_state.update_one = update_one
+    rolls = collections.deque()
+    monkeypatch.setattr(random_module, "random", rolls.popleft)
+
+    rolls.extend([0.5, 0.01, 0.5])  # без уворота, дроп даётся, без слабости
+    first = await service.attack_boss(7, 'Игрок', 10)
+    assert first.gift_due is True
+    assert doc['ny_gift_at'] > 0
+
+    # следующий удар: прошло 0 секунд < 120 — броска на дроп нет вовсе
+    rolls.extend([0.5, 0.5])
+    second = await service.attack_boss(7, 'Игрок', 10)
+    assert second.gift_due is False
+
+    # окно снова открыто — шанс работает
+    doc['ny_gift_at'] -= 121
+    rolls.extend([0.5, 0.01, 0.5])
+    third = await service.attack_boss(7, 'Игрок', 10)
+    assert third.gift_due is True
+
+    # обычный босс не дропает подарки
+    plain, pfind, pupd = seasonal_hits()
+    plain['seasonal'] = False
+    plain['boss_id'] = 'satoshi'
+    service.boss_state.find_one = pfind
+    service.boss_state.update_one = pupd
+    rolls.extend([0.5, 0.01, 0.5])
+    assert (await service.attack_boss(7, 'Игрок', 10)).gift_due is False
+
+
+@pytest.mark.asyncio
+async def test_evaded_hit_does_not_drop_gift(rng_controllable, monkeypatch):
+    """Промах не считается успешным ударом: подарка нет."""
+    service = make_boss_service()
+    doc, find_one, update_one = seasonal_hits()
+    service.boss_state.find_one = find_one
+    service.boss_state.update_one = update_one
+    import collections
+    import random as random_module
+    rolls = collections.deque([0.01, 0.5])  # уворот + бросок слабости
+    monkeypatch.setattr(random_module, "random", rolls.popleft)
+    missed = await service.attack_boss(7, 'Игрок', 10)
+    assert missed.is_dodge is True and missed.gift_due is False
+
+
+@pytest.mark.asyncio
+async def test_spawn_gift_publishes_button_and_doc(rng_controllable):
+    from src.services.bossny_service import spawn_gift
+
+    container, db = make_container()
+    bot = AsyncMock()
+    bot.send_message.return_value = NS(message_id=555)
+    msg = await spawn_gift(bot, container, -100, seasonal_state(), lifetime=0.01)
+    assert msg.message_id == 555
+    bot.send_message.assert_awaited_once()
+    doc = db.bossny_gifts.docs[next(iter(db.bossny_gifts.docs))]
+    assert doc['status'] == 'pending' and doc['message_id'] == 555
+    button = bot.send_message.call_args.kwargs['reply_markup'].inline_keyboard[0][0]
+    assert button.callback_data.startswith('bossny_gift:')
+    # срок жизни: задача гасит кнопку и закрывает doc
+    await asyncio.sleep(1.15)
+    assert doc['status'] == 'expired'
+    edit = bot.edit_message_text
+    assert edit.call_args.kwargs['chat_id'] == -100
+
+
+@pytest.mark.asyncio
+async def test_first_claimer_wins_others_lose(rng_controllable, monkeypatch):
+    from src.services.bossny_service import spawn_gift, claim_gift
+
+    container, db = make_container()
+    bot = AsyncMock()
+    bot.send_message.return_value = NS(message_id=1)
+    await spawn_gift(bot, container, -100, seasonal_state(), lifetime=60)
+    _constant_rng(monkeypatch, 0.0)  # приз: билет
+    gift_id = next(iter(db.bossny_gifts.docs))
+
+    first = NS(id=7, username='u', first_name='Вася', is_bot=False)
+    status, alert, _ = await claim_gift(container, gift_id, first)
+    assert status == 'claimed'
+    assert 'билет' in alert and db.tickets.docs  # билет реально выдан
+    code = next(iter(db.tickets.docs.values()))['code']
+    assert code in alert
+
+    second = NS(id=8, username='v', first_name='Петя', is_bot=False)
+    db.users.docs[8] = {'_id': 8, 'id': 8, 'coins': 0, 'username': 'v'}
+    status2, alert2, doc = await claim_gift(container, gift_id, second)
+    assert status2 == 'taken' and 'Вася' in alert2
+    assert doc['claimed_by'] == 7 and len(db.tickets.docs) == 1
+
+
+@pytest.mark.asyncio
+async def test_expired_and_missing_gifts(rng_controllable, monkeypatch):
+    from src.services.bossny_service import claim_gift
+
+    container, db = make_container()
+    _constant_rng(monkeypatch, 0.0)
+    db.bossny_gifts.docs['g1'] = {'_id': 'g1', 'status': 'pending',
+                                  'expires_at': time.time() - 1,
+                                  'chat_id': -100, 'message_id': 5}
+    status, alert, _ = await claim_gift(container, 'g1', NS(id=7, username='u', first_name='В'))
+    assert status == 'expired' and 'истёк' in alert
+    assert db.bossny_gifts.docs['g1']['status'] == 'expired'  # честно помечен
+    status, alert, _ = await claim_gift(container, 'nope', NS(id=7, username='u', first_name='В'))
+    assert status == 'missing'
+
+
+@pytest.mark.asyncio
+async def test_prize_katana_grows_and_falls_back_without_katana(fake_transactions, rng_controllable, monkeypatch):
+    from src.services.bossny_service import roll_gift_prize, claim_gift
+
+    container, db = make_container()
+    # приз-катана: roll >= 0.70 (билет < 0.40, сундуки < 0.70)
+    monkeypatch.setattr('src.services.bossny_service.random.random', lambda: 0.75)
+    monkeypatch.setattr('src.services.bossny_service.random.uniform', lambda a, b: 0.3)
+    assert roll_gift_prize() == ('katana', 0.3)
+
+    db.bossny_gifts.docs['gk'] = {'_id': 'gk', 'status': 'pending',
+                                  'expires_at': time.time() + 10}
+    # у пользователя нет катаны → замена: 1 сундук
+    status, alert, _ = await claim_gift(
+        container, 'gk', NS(id=7, username='u', first_name='В'))
+    assert status == 'claimed' and 'Катаны не нашлось' in alert
+    assert db.dojo_daily.docs[7]['chests'] == 1
+
+    # у пользователя есть катана → длина растёт
+    db.users.docs[7]['has_katana'] = True
+    db.users.docs[7]['katana_length'] = 10.0
+    db.bossny_gifts.docs['gk2'] = {'_id': 'gk2', 'status': 'pending',
+                                   'expires_at': time.time() + 10}
+    status, alert, _ = await claim_gift(
+        container, 'gk2', NS(id=7, username='u', first_name='В'))
+    assert 'Катана подросла: +0.3 см' in alert
+    assert db.users.docs[7]['katana_length'] == 10.3
+
+
+@pytest.mark.asyncio
+async def test_prize_chest_roll_is_within_1_2(rng_controllable, monkeypatch):
+    from src.services.bossny_service import roll_gift_prize
+    monkeypatch.setattr('src.services.bossny_service.random.random', lambda: 0.5)
+    monkeypatch.setattr('src.services.bossny_service.random.randint', lambda a, b: b)
+    assert roll_gift_prize() == ('chest', 2)
