@@ -85,7 +85,7 @@ async def _handle_activation_response(
     if res.success:
         if res.already_activated:
             if query: await query.answer(f"⚠️ Вы уже активировали этот чек!", show_alert=True)
-            else: await message.answer(f"⚠️ Вы уже активировали этот чек!")
+            else: await message.answer(f"{Visuals.random_warning_emoji()} Вы уже активировали этот чек!", parse_mode="HTML")
         else:
             text = SenseiCheckPresenter.render_activation_success(
                 res.amount_ton, 

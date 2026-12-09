@@ -759,7 +759,7 @@ class DuelService:
         text = (
             f"<pre>{html.escape(frame_text)}</pre>\n"
             f"<i>{html.escape(duel.arena_desc)}</i>\n"
-            f"⚠️ {html.escape(duel.arena_gag)}\n"
+            f"{Visuals.random_warning_emoji()} {html.escape(duel.arena_gag)}\n"
             f"{controls_msg}\n"
             f"📜 <b>Хроника:</b>\n"
             f"<pre>{html.escape(log_view)}</pre>"

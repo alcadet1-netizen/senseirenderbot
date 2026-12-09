@@ -287,7 +287,7 @@ async def cmd_admin_chats(message: Message, container: Container):
         text += f"    👥 {chat['members']} уч. | {chat['type']}\n"
 
     if error_chats:
-        text += f"\n⚠️ <b>Ошибки доступа ({len(error_chats)}):</b>\n"
+        text += f"\n{Visuals.random_warning_emoji()} <b>Ошибки доступа ({len(error_chats)}):</b>\n"
         for i, err in enumerate(error_chats[:10], 1):
             text += f"{i}. <code>{err['id']}</code>: {err['error']}\n"
         if len(error_chats) > 10:
@@ -404,12 +404,12 @@ async def cmd_add_coin(message: Message, container: Container):
     mention = f"@{username}" if username else f"<b>{html.escape(message.from_user.full_name)}</b>"
 
     if not message.reply_to_message or not message.reply_to_message.from_user:
-        await message.answer(f"{mention}\n\n⚠️ Ответьте на сообщение пользователя", parse_mode="HTML")
+        await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Ответьте на сообщение пользователя", parse_mode="HTML")
         return
 
     args = message.text.split()
     if len(args) < 2:
-        await message.answer(f"{mention}\n\n⚠️ Укажите количество: /addcoin 100", parse_mode="HTML")
+        await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Укажите количество: /addcoin 100", parse_mode="HTML")
         return
 
     try:
@@ -417,7 +417,7 @@ async def cmd_add_coin(message: Message, container: Container):
         if amount <= 0:
             raise ValueError()
     except ValueError:
-        await message.answer(f"{mention}\n\n⚠️ Укажите корректное число", parse_mode="HTML")
+        await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Укажите корректное число", parse_mode="HTML")
         return
 
     target_user = message.reply_to_message.from_user
@@ -431,7 +431,7 @@ async def cmd_add_coin(message: Message, container: Container):
     except Exception:
         logger.exception("Admin coin grant outcome could not be confirmed")
         await message.answer(
-            f"{mention}\n\n⚠️ Не удалось подтвердить результат выдачи. "
+            f"{mention}\n\n{Visuals.random_warning_emoji()} Не удалось подтвердить результат выдачи. "
             "Проверьте баланс и журнал перед повтором команды.", parse_mode="HTML")
         return
 
@@ -480,12 +480,12 @@ async def cmd_add_xp(message: Message, container: Container):
     mention = f"@{username}" if username else f"<b>{html.escape(message.from_user.full_name)}</b>"
 
     if not message.reply_to_message or not message.reply_to_message.from_user:
-        await message.answer(f"{mention}\n\n⚠️ Ответьте на сообщение пользователя", parse_mode="HTML")
+        await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Ответьте на сообщение пользователя", parse_mode="HTML")
         return
 
     args = message.text.split()
     if len(args) < 2:
-        await message.answer(f"{mention}\n\n⚠️ Укажите количество: /addxp 100", parse_mode="HTML")
+        await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Укажите количество: /addxp 100", parse_mode="HTML")
         return
 
     try:
@@ -493,7 +493,7 @@ async def cmd_add_xp(message: Message, container: Container):
         if amount <= 0:
             raise ValueError()
     except ValueError:
-        await message.answer(f"{mention}\n\n⚠️ Укажите корректное число", parse_mode="HTML")
+        await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Укажите корректное число", parse_mode="HTML")
         return
 
     target_user = message.reply_to_message.from_user
@@ -525,7 +525,7 @@ async def cmd_add_ticket(message: Message, container: Container):
     mention = f"@{username}" if username else f"<b>{message.from_user.full_name}</b>"
 
     if not message.reply_to_message or not message.reply_to_message.from_user:
-        await message.answer(f"{mention}\n\n⚠️ Ответьте на сообщение пользователя", parse_mode="HTML")
+        await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Ответьте на сообщение пользователя", parse_mode="HTML")
         return
 
     target_user = message.reply_to_message.from_user
@@ -537,13 +537,13 @@ async def cmd_add_ticket(message: Message, container: Container):
         try:
             count = int(args[1])
             if count <= 0:
-                await message.answer(f"{mention}\n\n⚠️ Укажите положительное число: /addticket 5", parse_mode="HTML")
+                await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Укажите положительное число: /addticket 5", parse_mode="HTML")
                 return
             if count > 100:  # Reasonable limit to prevent abuse
-                await message.answer(f"{mention}\n\n⚠️ Слишком большое количество билетов (макс. 100)", parse_mode="HTML")
+                await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Слишком большое количество билетов (макс. 100)", parse_mode="HTML")
                 return
         except ValueError:
-            await message.answer(f"{mention}\n\n⚠️ Укажите корректное число: /addticket 5", parse_mode="HTML")
+            await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Укажите корректное число: /addticket 5", parse_mode="HTML")
             return
 
     # Issue tickets one by one
@@ -585,12 +585,12 @@ async def cmd_add_katana(message: Message, container: Container) -> None:
     mention = f"@{username}" if username else f"<b>{message.from_user.full_name}</b>"
 
     if not message.reply_to_message or not message.reply_to_message.from_user:
-        await message.answer(f"{mention}\n\n⚠️ Ответьте на сообщение пользователя", parse_mode="HTML")
+        await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Ответьте на сообщение пользователя", parse_mode="HTML")
         return
 
     args = message.text.split()
     if len(args) < 2:
-        await message.answer(f"{mention}\n\n⚠️ Укажите длину катаны (см): /addkatana 25.5", parse_mode="HTML")
+        await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Укажите длину катаны (см): /addkatana 25.5", parse_mode="HTML")
         return
 
     try:
@@ -598,7 +598,7 @@ async def cmd_add_katana(message: Message, container: Container) -> None:
         if length <= 0:
             raise ValueError()
     except ValueError:
-        await message.answer(f"{mention}\n\n⚠️ Укажите корректное число", parse_mode="HTML")
+        await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Укажите корректное число", parse_mode="HTML")
         return
 
     target_user = message.reply_to_message.from_user
@@ -627,7 +627,7 @@ async def cmd_burn_tickets(message: Message, container: Container):
     mention = f"@{username}" if username else f"<b>{message.from_user.full_name}</b>"
 
     if not message.reply_to_message or not message.reply_to_message.from_user:
-        await message.answer(f"{mention}\n\n⚠️ Ответьте на сообщение пользователя", parse_mode="HTML")
+        await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Ответьте на сообщение пользователя", parse_mode="HTML")
         return
 
     target_user = message.reply_to_message.from_user
@@ -641,7 +641,7 @@ async def cmd_burn_tickets(message: Message, container: Container):
         target_username = target_user.username
         target_mention = f"@{target_username}" if target_username else f"<b>{target_user.full_name}</b>"
         await message.answer(
-            f"{mention}\n\n🔥 Сожжено билетов: <b>{result['burned_count']}</b> "
+            f"{mention}\n\n{Visuals.random_fire_emoji()} Сожжено билетов: <b>{result['burned_count']}</b> "
             f"у пользователя {target_mention}",
             parse_mode="HTML"
         )
@@ -689,7 +689,7 @@ async def cmd_bonus_sensei(message: Message, container: Container):
 
         text += f"\n{i}. {mention} — <code>{html.escape(winner['ticket_code'])}</code>"
 
-    text += "\n\n<i>🔥 Билеты сожжены</i>"
+    text += f"\n\n<i>{Visuals.random_fire_emoji()} Билеты сожжены</i>"
 
     # Отправляем сообщение без удаления
     await message.bot.send_message(message.chat.id, text, parse_mode="HTML")
@@ -744,7 +744,7 @@ async def cmd_ban(message: Message, container: Container):
             pass
 
     if not target_user_id:
-        await message.answer(f"{mention}\n\n⚠️ Ответьте на сообщение или укажите ID: /ban 123456789 причина", parse_mode="HTML")
+        await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Ответьте на сообщение или укажите ID: /ban 123456789 причина", parse_mode="HTML")
         return
 
     result = await container.moderation_service.ban_user(
@@ -767,7 +767,7 @@ async def cmd_ban(message: Message, container: Container):
         tg_ban_status = "\n🔨 <b>Пользователь исключен из чата</b>"
     except Exception as e:
         logger.warning(f"Failed to kick user {target_user_id}: {e}")
-        tg_ban_status = "\n⚠️ <i>Не удалось исключить из чата (нет прав?)</i>"
+        tg_ban_status = f"\n{Visuals.random_warning_emoji()} <i>Не удалось исключить из чата (нет прав?)</i>"
 
     if result["success"]:
         target_username = result.get('username')
@@ -817,11 +817,11 @@ async def cmd_unban(message: Message, container: Container):
             try:
                 user_id = int(input_value)
             except ValueError:
-                await message.answer(f"{mention}\n\n⚠️ Некорректный ID или username", parse_mode="HTML")
+                await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Некорректный ID или username", parse_mode="HTML")
                 return
 
     if not user_id:
-        await message.answer(f"{mention}\n\n⚠️ Ответьте на сообщение или укажите ID/username: /unban @user", parse_mode="HTML")
+        await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Ответьте на сообщение или укажите ID/username: /unban @user", parse_mode="HTML")
         return
 
     result = await container.moderation_service.unban_user(user_id)
@@ -937,7 +937,7 @@ async def cmd_govori(message: Message, state: FSMContext):
     """Рассылка сообщения от имени бота."""
     if message.chat.type != "private":
         await message.delete()
-        await message.answer("⚠️ Эта команда работает только в личных сообщениях боту.")
+        await message.answer(f"{Visuals.random_warning_emoji()} Эта команда работает только в личных сообщениях боту.", parse_mode="HTML")
         return
 
     # Собираем список чатов

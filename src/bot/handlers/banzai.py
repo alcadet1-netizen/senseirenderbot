@@ -165,8 +165,9 @@ async def cmd_banzai(message: Message, command: CommandObject, container: Contai
 async def _handle_stop_command(message: Message, service, chat_id: int) -> None:
     """Handle stop action."""
     stopped = await service.stop_game(chat_id, bot=message.bot)
-    msg = "🛑 Банзай остановлен." if stopped else "⚠️ Банзай не запущен."
-    await message.answer(msg)
+    msg = ("🛑 Банзай остановлен." if stopped
+           else f"{Visuals.random_warning_emoji()} Банзай не запущен.")
+    await message.answer(msg, parse_mode="HTML")
     await _delete_trigger_safe(message)
 
 
@@ -267,7 +268,7 @@ async def _handle_active_game_command(message: Message, service, cmd_obj, chat_i
             await message.answer(f"{Visuals.diamond()} Награда обновлена: {cmd_obj.reward} GRAM", parse_mode="HTML")
             await service.refresh_window(chat_id, message.bot, force=True)
         else:
-            await message.answer("⚠️ Не удалось обновить награду.")
+            await message.answer(f"{Visuals.random_warning_emoji()} Не удалось обновить награду.", parse_mode="HTML")
         await _delete_trigger_safe(message)
         return
 
@@ -287,7 +288,7 @@ async def _handle_active_game_command(message: Message, service, cmd_obj, chat_i
         await _delete_trigger_safe(message)
         return
 
-    await message.answer("⚠️ Игра уже идет! Используйте: /banzai stop, /banzai +5, /banzai reward 10")
+    await message.answer(f"{Visuals.random_warning_emoji()} Игра уже идет! Используйте: /banzai stop, /banzai +5, /banzai reward 10", parse_mode="HTML")
     await _delete_trigger_safe(message)
 
 
@@ -319,7 +320,7 @@ async def _handle_start_game_command(message: Message, service, cmd_obj, chat_id
         await service.pin_game_message(chat_id, msg.message_id, message.bot)
         await service.refresh_window(chat_id, message.bot, force=True)
     else:
-        await message.answer("⚠️ Игра уже идет!")
+        await message.answer(f"{Visuals.random_warning_emoji()} Игра уже идет!", parse_mode="HTML")
     await _delete_trigger_safe(message)
 
 

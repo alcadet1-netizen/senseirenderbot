@@ -2,6 +2,7 @@
 📡 Обработчики событий чата.
 """
 
+from src.core.visuals import Visuals
 from aiogram import Router, F
 import logging
 import html
@@ -161,7 +162,7 @@ async def on_user_leave(event: ChatMemberUpdated, container: Container):
             ban_text = get_random_ban_phrase(mention)
             phrase = get_random_phrase()
             await event.answer(
-                f"⚠️ <b>АВТОБАН</b>\n\n"
+                f"{Visuals.random_warning_emoji()} <b>АВТОБАН</b>\n\n"
                 f"{ban_text}\n"
                 f"Конфисковано: {result.get('confiscated', 0):,.2f} монет; билетов: {result.get('tickets_confiscated', 0)}\n"
                 f"Катана сохранена.\n\n"

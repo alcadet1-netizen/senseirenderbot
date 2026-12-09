@@ -564,7 +564,7 @@ async def _start_wave(message: Message, container: Container):
         msg = _build_already_active_message(
             wave["current"], wave["target"], remaining, len(wave["participants"])
         )
-        await message.answer(msg, parse_mode="HTML")
+        await message.answer(Visuals.premiumize(msg), parse_mode="HTML")
         return
 
     # Проверяем кулдаун
@@ -576,7 +576,7 @@ async def _start_wave(message: Message, container: Container):
             logger.info(f"👉 [WAVE] Step 5a: On cooldown, {remaining}s remaining")
             streak = _wave_streaks.get(chat_id, 0)
             msg = _build_cooldown_message(remaining, streak)
-            await message.answer(msg, parse_mode="HTML")
+            await message.answer(Visuals.premiumize(msg), parse_mode="HTML")
             return
     
     streak = _wave_streaks.get(chat_id, 0)
@@ -584,7 +584,7 @@ async def _start_wave(message: Message, container: Container):
     
     # === АНИМАЦИЯ СТАРТА ===
     anim_msg = await message.answer(
-        _build_animation_frame(0),
+        Visuals.premiumize(_build_animation_frame(0)),
         parse_mode="HTML"
     )
     
@@ -592,7 +592,7 @@ async def _start_wave(message: Message, container: Container):
         await asyncio.sleep(0.4)
         try:
             await anim_msg.edit_text(
-                _build_animation_frame(frame),
+                Visuals.premiumize(_build_animation_frame(frame)),
                 parse_mode="HTML"
             )
         except TelegramBadRequest:
@@ -607,7 +607,7 @@ async def _start_wave(message: Message, container: Container):
         WAVE_BASE_REWARD,
         streak
     )
-    await anim_msg.edit_text(start_msg, parse_mode="HTML")
+    await anim_msg.edit_text(Visuals.premiumize(start_msg), parse_mode="HTML")
     
     # Сохраняем состояние
     _active_waves[chat_id] = {
@@ -663,7 +663,7 @@ async def _wave_worker(bot: Bot, chat_id: int, container: Container, expected_wa
                 if _active_waves.get(chat_id) is not wave:
                     return
                 await bot.edit_message_text(
-                    msg, chat_id=chat_id, message_id=wave["message_id"], parse_mode="HTML"
+                    Visuals.premiumize(msg), chat_id=chat_id, message_id=wave["message_id"], parse_mode="HTML"
                 )
         except TelegramBadRequest:
             pass
@@ -793,8 +793,10 @@ async def _settle_wave(bot: Bot, chat_id: int, container: Container, wave: dict)
 
 async def _publish_wave_result(bot: Bot, chat_id: int, wave: dict, text: str):
     """Update the scoreboard AND post a fresh notification at the end of the chat."""
-    # Final results must not depend on support for premium/custom emoji.
+    # Нормализуем старые теги, затем каждый 🔥/⚠️/❄️ получает свежий
+    # премиум-эмодзи (фолбэк внутри тега остаётся обычным эмодзи).
     text = re.sub(r"<tg-emoji[^>]*>(.*?)</tg-emoji>", r"\1", text)
+    text = Visuals.premiumize(text)
     async with wave.setdefault("ui_lock", asyncio.Lock()):
         try:
             await bot.edit_message_text(

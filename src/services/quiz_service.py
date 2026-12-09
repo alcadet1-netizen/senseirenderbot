@@ -98,7 +98,7 @@ class QuizService:
             except Exception as e:
                 logger.error(f"Quiz error: {e}")
                 try:
-                    await send_with_backoff(bot.send_message, chat_id, "⚠️ Ошибка викторины.")
+                    await send_with_backoff(bot.send_message, chat_id, f"{Visuals.random_warning_emoji()} Ошибка викторины.", parse_mode="HTML")
                 except:
                     pass  # Bot might not be available
                 await self.stop_quiz(chat_id)

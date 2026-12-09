@@ -1,7 +1,9 @@
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, InlineQueryResultPhoto, InlineQueryResultArticle, InputTextMessageContent, BufferedInputFile
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 import html
+import random
 import secrets
+from src.core.constants import FIRE_EMOJI_IDS
 from src.core.visuals import Visuals
 from PIL import Image, ImageDraw, ImageFont
 
@@ -690,7 +692,8 @@ class SenseiCheckPresenter:
         builder.button(text="📋 Назад к списку", callback_data="scheckult:list:0")
 
         if can_delete:
-            builder.button(text="🔥 Сжечь (вернут остаток)", callback_data=f"scheckult:burn:{check_id}")
+            builder.button(text="🔥 Сжечь (вернут остаток)", callback_data=f"scheckult:burn:{check_id}",
+                           icon_custom_emoji_id=random.choice(FIRE_EMOJI_IDS))
             builder.button(text="🗑 Удалить без следа", callback_data=f"scheckult:delete:{check_id}")
 
         builder.button(text="↩️ В меню", callback_data="scheckult:menu")

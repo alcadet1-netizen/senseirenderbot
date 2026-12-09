@@ -142,7 +142,7 @@ def _build_activation_frame(frame: int) -> str:
         return (
             f"{emoji}{emoji}{emoji} <b>БОНУС-БОМБА</b> {emoji}{emoji}{emoji}\n"
             f"━━━━━━━━━━━━━━━━━━━\n\n"
-            f'  <tg-emoji emoji-id="5264841061137683683">⚠️</tg-emoji> <b>ВНИМАНИЕ!</b> <tg-emoji emoji-id="5264841061137683683">⚠️</tg-emoji>\n\n'
+            f'  {Visuals.random_warning_emoji()} <b>ВНИМАНИЕ!</b> {Visuals.random_warning_emoji()}\n\n'
             f"       {dots}"
         )
     else:
@@ -426,7 +426,7 @@ async def cmd_senseibomb(message: Message, container: Container):
         if balance < total:
             logger.info(f"👉 [BOMB] Step 7b: Insufficient funds!")
             await message.answer(
-                f"⚠️ <b>КАЗНА ПУСТА!</b>\n"
+                f"{Visuals.random_warning_emoji()} <b>КАЗНА ПУСТА!</b>\n"
                 f"💰 Нужно: {total:,}\n"
                 f"📉 В банке: {balance:,.0f}\n"
                 f"Пополните банк через БД или /addmoney",
@@ -594,7 +594,7 @@ async def _finish_bomb(bot: Bot, chat_id: int, container: Container, is_timeout:
     if failed_rewards and not paid_winners:
         final_msg = "💣 <b>БОНУС-БОМБА</b>\nНи одна выплата не подтверждена."
     if failed_rewards:
-        final_msg += f"\n⚠️ Не подтверждено выплат: {failed_rewards}. Обратитесь к администратору."
+        final_msg += f"\n{Visuals.random_warning_emoji()} Не подтверждено выплат: {failed_rewards}. Обратитесь к администратору."
     try:
         await bot.edit_message_text(
             final_msg,

@@ -79,7 +79,7 @@ async def cmd_slots(message: Message, command: CommandObject, container: Contain
         elif reason == "rate_limit":
             await message.answer(f"{mention}\n\n⏳ Подождите перед следующей игрой.", parse_mode="HTML")
         else:
-            await message.answer(f"{mention}\n\n⚠️ Результат не подтверждён. Проверьте баланс и журнал перед повтором.", parse_mode="HTML")
+            await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Результат не подтверждён. Проверьте баланс и журнал перед повтором.", parse_mode="HTML")
         return
 
     # 2. Анимация

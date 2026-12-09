@@ -26,6 +26,7 @@ from aiogram.exceptions import TelegramBadRequest
 
 from src.core.config import settings
 from src.core.container import Container
+from src.core.constants import WARNING_EMOJI_IDS
 from src.core.visuals import Visuals
 
 router = Router(name="roulette")
@@ -54,13 +55,12 @@ PREMIUM_EMOJIS = {
         '<tg-emoji emoji-id="5219943216781995020">⚡</tg-emoji>'
     ],
     "warning": [
-        '<tg-emoji emoji-id="5264841061137683683">⚠️</tg-emoji>',
-        '<tg-emoji emoji-id="5213205860498549992">⚠️</tg-emoji>',
-        '<tg-emoji emoji-id="5212988801441344587">⚠️</tg-emoji>',
-        '<tg-emoji emoji-id="5213336479043955543">⚠️</tg-emoji>',
-        '<tg-emoji emoji-id="5215305227627931680">⚠️</tg-emoji>'
+        *(
+            f'<tg-emoji emoji-id="{eid}">⚠️</tg-emoji>'
+            for eid in WARNING_EMOJI_IDS
+        )
     ],
-    "fire": [Visuals.fire_raw() for _ in range(4)],
+    "fire": [Visuals.fire() for _ in range(4)],
     "circles": [
         '<tg-emoji emoji-id="5363897579807455575">🟡</tg-emoji>',
         '<tg-emoji emoji-id="5802982471708445914">🟢</tg-emoji>'
@@ -683,7 +683,7 @@ async def check_roulette_response(message: Message, container: Container):
         if not result["success"]:
             # Обработка ошибок от сервиса
             if "bank" in str(result.get("error", "")).lower() or "insufficient" in str(result.get("error", "")).lower():
-                await message.answer(f"⚠️ <b>Казна пуста!</b> Награда не выдана.", parse_mode="HTML")
+                await message.answer(f"{Visuals.random_warning_emoji()} <b>Казна пуста!</b> Награда не выдана.", parse_mode="HTML")
             else:
                 await message.answer(f"{Visuals.cross()} Ошибка при начислении награды!", parse_mode="HTML")
             return

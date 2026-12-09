@@ -2,6 +2,7 @@ import random
 import re
 from typing import List, Optional, Dict
 from src.texts.easter_eggs import EASTER_EGGS
+from src.core.visuals import Visuals
 
 # Прекомпилируем регулярные выражения для поиска целых слов
 EASTER_EGG_PATTERNS = [
@@ -5084,25 +5085,25 @@ BAN_PHRASES: List[str] = [
 ]
 
 def get_random_phrase() -> str:
-    """Возвращает случайную фразу Сенсея."""
-    return random.choice(SENSEI_PHRASES)
+    """Возвращает случайную фразу Сенсея (премиум-эмодзи на 🔥/⚠️/❄️)."""
+    return Visuals.premiumize(random.choice(SENSEI_PHRASES))
 
 def get_random_pour_phrase() -> str:
-    """Возвращает случайную фразу для 'наливай'."""
-    return random.choice(POUR_PHRASES)
+    """Возвращает случайную фразу для 'наливай' (премиум-эмодзи)."""
+    return Visuals.premiumize(random.choice(POUR_PHRASES))
 
 def get_random_welcome(username: str) -> str:
     """Возвращает случайное приветствие."""
-    return random.choice(WELCOME_PHRASES).format(username=username)
+    return Visuals.premiumize(random.choice(WELCOME_PHRASES).format(username=username))
 
 def get_random_ban_phrase(mention: str) -> str:
     """Возвращает случайную фразу бана."""
-    return random.choice(BAN_PHRASES).format(name=mention)
+    return Visuals.premiumize(random.choice(BAN_PHRASES).format(name=mention))
 
 def check_easter_egg(text: str) -> Optional[str]:
     """Проверяет текст на пасхалки (строго по словам)."""
     text_lower = text.lower()
     for pattern, value in EASTER_EGG_PATTERNS:
         if pattern.search(text_lower):
-            return random.choice(value)
+            return Visuals.premiumize(random.choice(value))
     return None

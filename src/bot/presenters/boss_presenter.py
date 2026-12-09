@@ -7,6 +7,8 @@ from src.core.constants import (
     BOSSNY_CHIME_STEPS,
     BOSS_ATTACK_EMOJI_IDS,
     BOSS_COOLDOWN_MINUTES,
+    FIRE_EMOJI_IDS,
+    WARNING_EMOJI_IDS,
     DIAMOND_EMOJI,
     GIFT_EMOJI_IDS,
 )
@@ -53,7 +55,7 @@ class BossPresenter:
             elif state.get('max_shield', 0):
                 lines += [f'🛡 Щит: <b>{shield} / {state["max_shield"]}</b>']
             phase = 'IV · Последний рывок' if percent <= 10 else 'III · Финальная фаза' if percent <= 25 else 'II · Ярость' if percent <= 50 else 'I · Начало боя'
-            lines += [f'🔥 <b>{phase}</b>']
+            lines += [f'{Visuals.premium_emoji_for(FIRE_EMOJI_IDS, "🔥", f"{battle_seed}:phase")} <b>{phase}</b>']
             if state.get('weakness_until', 0) > now:
                 lines += ['❄️ <b>Бой курантов · урон ×2</b>' if state.get('seasonal')
                           else '🎯 <b>Уязвимость · урон ×2</b>']
@@ -92,7 +94,7 @@ class BossPresenter:
             lines += ['', f'{gift_emoji("fund")} Фонд победы: {reward:,} Coin из банка',
                       f'{attack_emoji("attack")} Атака · перерыв {BOSS_COOLDOWN_MINUTES} мин. · ⚡ ульта или /ulta',
                       'Катана + уровень 5+. GRAM — случайный бонус, не гарантия.',
-                      '⚠️ При побеге: −100 Coin с участника.']
+                      f'{Visuals.premium_emoji_for(WARNING_EMOJI_IDS, "⚠️", f"{battle_seed}:escape")} При побеге: −100 Coin с участника.']
             if config.get('seasonal'):
                 lines += ['🎄 Сундуки (1–3) и Coin-бонусы — случайные дары за удар;',
                           f'{BOSSNY_CHIME_STEPS} ударов = бой курантов: урон ×2 + подарок.',
