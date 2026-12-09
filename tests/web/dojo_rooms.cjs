@@ -58,4 +58,15 @@ assert.match(html, /Ставка спишется только когда кто
 assert.match(js, /function roomBet\(\)/);
 assert.match(js, /Number\(\$\("vs-bet"\)\?\.value\)/);
 
+// 12. Отправка вызова: кнопка реально отправляет, альтернативы видны, есть отмена.
+assert.doesNotMatch(html, /id="vs-destinations" hidden/, 'выбор получателя не должен прятаться за переключателем');
+assert.match(html, /id="vs-group"/);
+assert.match(html, /id="vs-byname-toggle"/);
+assert.match(html, /id="vs-cancel"/, 'нет кнопки отмены отправленного вызова');
+assert.match(html, /id="vs-waiting"/, 'нет карточки ожидания соперника');
+assert.match(js, /api\("vs_cancel",\s*\{token\}\)/, 'JS не отменяет вызов');
+assert.match(js, /tg\.shareMessage\(prepared\.prepare_id/, 'личный вызов уходит через штатный лист Telegram');
+assert.doesNotMatch(js, /\$\("vs-destinations"\)\.hidden\s*=/, '«Отправить вызов» не должен быть простым переключателем');
+assert.doesNotMatch(js, /id="vs-dm"|"\$\("vs-dm"\)"/, 'кнопка «В личку» заменена на прямую отправку');
+
 console.log('Rooms + chat share + smooth combat: static checks passed.');

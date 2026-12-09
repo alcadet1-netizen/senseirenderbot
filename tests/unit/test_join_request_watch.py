@@ -152,6 +152,59 @@ async def test_other_telegram_bad_requests_are_not_silenced(description, caplog)
 
 
 @pytest.mark.asyncio
+async def test_participant_id_invalid_retries_quietly_then_drops_fallback(caplog):
+    import logging
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.methods import GetChatMember
+    watch, collection, bot = setup_watch()
+    error = TelegramBadRequest(method=GetChatMember(chat_id=-100, user_id=77),
+                               message='Bad Request: PARTICIPANT_ID_INVALID')
+    bot.get_chat_member.side_effect = error
+    now = datetime.now(timezone.utc)
+    base = {'_id': 3, 'chat_id': -100, 'chat_type': 'supergroup', 'user_id': 77,
+            'user': {'id': 77, 'is_bot': False, 'first_name': 'New'},
+            'next_check': now, 'expires_at': now + timedelta(days=1)}
+    second, third = dict(base), dict(base)
+    second['invalid_attempts'] = 1
+    third['invalid_attempts'] = 2
+    collection.find_one_and_update.side_effect = [base, second, third]
+    with caplog.at_level(logging.DEBUG, logger='src.services.join_request_watch'), \
+         patch('src.services.join_request_watch.group_admin_access.allowed', new=AsyncMock(return_value=True)), \
+         patch('src.services.join_request_watch._handle_join', new_callable=AsyncMock) as welcome:
+        for _ in range(2):
+            assert await watch.check_one()
+            collection.delete_many.assert_not_awaited()
+        assert await watch.check_one()
+    welcome.assert_not_awaited()
+    bot.send_message.assert_not_awaited()
+    collection.delete_many.assert_awaited_once_with({'_id': 3})
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and 'invalid-participant' in warnings[0].message
+    assert not any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_participant_id_invalid_allows_later_confirmation():
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.methods import GetChatMember
+    watch, collection, bot = setup_watch()
+    bot.get_chat_member.side_effect = [
+        TelegramBadRequest(method=GetChatMember(chat_id=-100, user_id=77),
+                           message='Bad Request: PARTICIPANT_ID_INVALID'),
+        NS(status='member', is_member=True),
+    ]
+    with patch('src.services.join_request_watch.group_admin_access.allowed', new=AsyncMock(return_value=True)), \
+         patch('src.services.join_request_watch._handle_join', new_callable=AsyncMock) as welcome:
+        assert await watch.check_one()
+        welcome.assert_not_awaited()
+        collection.delete_many.assert_not_awaited()
+        await watch.check_one()
+    welcome.assert_awaited_once()
+    collection.update_one.assert_awaited_once_with({'_id': 3}, {'$set': {'invalid_attempts': 1}})
+    collection.delete_many.assert_awaited_once_with({'chat_id': -100, 'user_id': 77})
+
+
+@pytest.mark.asyncio
 async def test_member_not_found_from_admin_check_is_not_hidden(caplog):
     import logging
     from aiogram.exceptions import TelegramBadRequest

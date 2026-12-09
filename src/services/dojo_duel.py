@@ -47,7 +47,10 @@ async def arena(container, uid):
     if room:
         return {'phase': 'room', 'chat': f"Комната · {room['bet']} Coin",
                 'seconds': room['seconds'], 'room': room}
+    # The waiting player needs their own card (destination, stake, countdown
+    # and a withdraw button); lobby visitors never see another player's offer.
     return {'phase': 'waiting' if offer else 'lobby', 'chat': (offer or {}).get('title', ''),
+            'bet': (offer or {}).get('bet'), 'token': (offer or {}).get('token'),
             'seconds': max(0, int((offer or {}).get('expires', 0) - time.time()))}
 
 
@@ -110,6 +113,38 @@ async def finish_private_share(container, uid, token, sent):
     await container.mongo_client.database.dojo_duel_offers.update_one(
         {'_id': uid, 'token': token, 'status': 'open', 'share_pending': True},
         {'$set': {'share_pending': False, **({'expires': now+120} if sent else {'status': 'closed'})}})
+    return await arena(container, uid)
+
+
+async def cancel(container, uid, token):
+    """Withdraw a published challenge while nobody has accepted it yet."""
+    if not isinstance(token, str) or not re.fullmatch(r'[a-f0-9]{24}', token):
+        raise GameError('Некорректный вызов.')
+    db = container.mongo_client.database
+    offer = await db.dojo_duel_offers.find_one(
+        {'_id': uid, 'token': token, 'expires': {'$gt': time.time()}})
+    if not offer:
+        raise GameError('Вызов уже истёк.')
+    if offer.get('status') == 'joining':
+        raise GameError('Соперник уже принимает вызов.')
+    closed = await db.dojo_duel_offers.update_one(
+        {'_id': uid, 'token': token, 'expires': {'$gt': time.time()},
+         'status': {'$in': ['open', 'draft']}},
+        {'$set': {'status': 'closed'}})
+    if not closed.matched_count:
+        raise GameError('Вызов уже закрыт.')
+    # The published card must stop inviting people to a dead link.
+    try:
+        if offer.get('inline_arena'):
+            await container.bot.edit_message_text(
+                inline_message_id=offer['inline_arena'], text='❌ Вызов отменён.',
+                parse_mode=None, reply_markup=None)
+        elif offer.get('message_id') and offer.get('chat'):
+            await container.bot.edit_message_text(
+                chat_id=offer['chat'], message_id=offer['message_id'],
+                text='❌ Вызов отменён.', parse_mode=None, reply_markup=None)
+    except (TelegramBadRequest, TelegramForbiddenError):
+        pass  # The card may already be gone; the offer itself stays closed.
     return await arena(container, uid)
 
 
@@ -252,7 +287,7 @@ async def _publish(container, uid, name, bet, chat=None, rematch=None, recipient
             token=token, chat=chat, title=title, expires=now+120, status='open', bet=bet, rival=rival, rematch=rematch, message_id=None, inline_arena=inline_arena,
             inline_private=bool(inline_arena and duel.inline_private))}, upsert=True)
     except DuplicateKeyError:
-        raise GameError('Вызов уже опубликован. Новый доступен через две минуты.')
+        raise GameError('У тебя уже есть активный вызов — отмени его или дождись соперника.')
     mode = 'на реванш' if rematch is not None else 'на дуэль'
     terms = ('Только для тебя: нужна катана и положительный баланс, достаточный для ставки.'
              if chat > 0 else 'Прими приглашение, чтобы присоединиться.')

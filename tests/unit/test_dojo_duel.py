@@ -1,4 +1,5 @@
 import asyncio
+import time
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
 
@@ -132,6 +133,85 @@ async def test_secret_pair_is_atomic_round_scoped_and_locked():
 
 
 @pytest.mark.asyncio
+@pytest.mark.asyncio
+async def test_cancel_closes_offer_and_withdraws_published_card(monkeypatch):
+    from src.services import dojo_duel as vs
+    token = 'b' * 24
+    offers = NS(find_one=AsyncMock(return_value={'_id': 5, 'token': token, 'status': 'open',
+                                                 'chat': -100, 'message_id': 55, 'bet': 300}),
+                update_one=AsyncMock(return_value=NS(matched_count=1)))
+    bot = NS(edit_message_text=AsyncMock())
+    container = NS(mongo_client=NS(database=NS(dojo_duel_offers=offers)), bot=bot)
+    monkeypatch.setattr(vs, 'arena', AsyncMock(return_value={'phase': 'lobby'}))
+    state = await vs.cancel(container, 5, token)
+    assert state['phase'] == 'lobby'
+    key, changes = offers.update_one.await_args.args
+    assert key['_id'] == 5 and key['token'] == token
+    assert changes['$set'] == {'status': 'closed'}
+    bot.edit_message_text.assert_awaited_once_with(
+        chat_id=-100, message_id=55, text='❌ Вызов отменён.',
+        parse_mode=None, reply_markup=None)
+
+
+@pytest.mark.asyncio
+async def test_cancel_leaves_offer_when_card_edit_fails(monkeypatch):
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.methods import EditMessageText
+    from src.services import dojo_duel as vs
+    token = 'e' * 24
+    offers = NS(find_one=AsyncMock(return_value={'_id': 5, 'token': token, 'status': 'open',
+                                                 'chat': -100, 'message_id': 55}),
+                update_one=AsyncMock(return_value=NS(matched_count=1)))
+    bot = NS(edit_message_text=AsyncMock(side_effect=TelegramBadRequest(
+        method=EditMessageText(chat_id=-100, message_id=55, text='x'),
+        message='Bad Request: message to edit not found')))
+    container = NS(mongo_client=NS(database=NS(dojo_duel_offers=offers)), bot=bot)
+    monkeypatch.setattr(vs, 'arena', AsyncMock(return_value={'phase': 'lobby'}))
+    assert (await vs.cancel(container, 5, token))['phase'] == 'lobby'
+    offers.update_one.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_cancel_never_touches_someone_elses_or_live_offer():
+    from src.services.dojo_duel import cancel
+    token = 'c' * 24
+    # Чужой вызов: ключ с _id владельца ничего не находит.
+    offers = NS(find_one=AsyncMock(return_value=None), update_one=AsyncMock())
+    container = NS(mongo_client=NS(database=NS(dojo_duel_offers=offers)))
+    with pytest.raises(GameError):
+        await cancel(container, 7, token)
+    # Соперник уже в процессе приёма — отменять поздно.
+    offers.find_one.return_value = {'_id': 5, 'token': token, 'status': 'joining', 'bet': 300}
+    with pytest.raises(GameError, match='принимает'):
+        await cancel(container, 5, token)
+    offers.update_one.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_cancel_rejects_malformed_token():
+    from src.services.dojo_duel import cancel
+    container = NS(mongo_client=NS(database=NS(dojo_duel_offers=NS(find_one=AsyncMock()))))
+    for bad in (None, 5, 'short'):
+        with pytest.raises(GameError):
+            await cancel(container, 1, bad)
+
+
+@pytest.mark.asyncio
+async def test_waiting_arena_returns_own_offer_token_and_bet():
+    from src.services.dojo_duel import arena
+    token = 'd' * 24
+    offer = {'_id': 5, 'status': 'open', 'title': 'Вася', 'bet': 700, 'token': token,
+             'expires': time.time() + 90}
+    offers = NS(find_one=AsyncMock(return_value=offer))
+    rooms = NS(my_room=AsyncMock(return_value=None))
+    container = NS(mongo_client=NS(database=NS(dojo_duel_offers=offers)),
+                   duel_service=NS(duels={}), dojo_rooms=rooms)
+    state = await arena(container, 5)
+    assert state['phase'] == 'waiting'
+    assert state['token'] == token and state['bet'] == 700
+    assert state['chat'] == 'Вася' and state['seconds'] > 0
+
+
 @pytest.mark.parametrize('sent', [True, False])
 async def test_prepared_dm_is_open_before_share_and_result_is_scoped(sent, monkeypatch):
     from src.services import dojo_duel as vs

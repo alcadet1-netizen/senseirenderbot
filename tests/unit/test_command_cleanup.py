@@ -54,6 +54,27 @@ async def test_missing_delete_rights_does_not_remove_or_fail_result():
 
 
 @pytest.mark.asyncio
+async def test_already_deleted_invocation_is_not_an_error(caplog):
+    import logging
+    from aiogram.exceptions import TelegramBadRequest
+    from aiogram.methods import DeleteMessage
+    event = AsyncMock(spec=Message)
+    event.delete = AsyncMock(side_effect=TelegramBadRequest(
+        method=DeleteMessage(chat_id=-100222, message_id=123),
+        message='Bad Request: message to delete not found'))
+    event.text = '/senseidaily'
+    event.from_user = SimpleNamespace(id=7, is_bot=False)
+    event.chat = SimpleNamespace(id=-100222)
+    event.message_id = 123
+    handler = AsyncMock(return_value='ok')
+    with caplog.at_level(logging.DEBUG, logger='src.bot.middlewares.cleanup'), \
+         patch('src.bot.middlewares.cleanup.campaign_message_deleted', new=AsyncMock()) as deleted:
+        assert await CommandCleanupMiddleware()(handler, event, {'container': object()}) == 'ok'
+    deleted.assert_not_awaited()
+    assert not any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
+@pytest.mark.asyncio
 async def test_katana_trigger_kept_if_handler_cannot_send_response():
     event = AsyncMock(spec=Message)
     event.delete = AsyncMock()

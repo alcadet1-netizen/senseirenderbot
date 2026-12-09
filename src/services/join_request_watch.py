@@ -80,6 +80,23 @@ class JoinRequestWatch:
                     logger.debug('Join request membership not found yet chat=%s user=%s; will retry',
                                  chat_id, user_id)
                     return True
+                if description in {'bad request: participant_id_invalid', 'participant_id_invalid'}:
+                    # Same situation (e.g. the account was deleted after the
+                    # request): Telegram exposes no member record, so this is
+                    # NOT proof of a join. Probe quietly a couple of times in
+                    # case it is transient, then drop the fallback instead of
+                    # ERROR-spamming until expiry.
+                    attempts = int(item.get('invalid_attempts') or 0) + 1
+                    if attempts >= 3:
+                        await self.collection.delete_many({'_id': item['_id']})
+                        logger.warning('Join request fallback dropped after %s invalid-participant '
+                                       'probes chat=%s user=%s', attempts, chat_id, user_id)
+                    else:
+                        await self.collection.update_one(
+                            {'_id': item['_id']}, {'$set': {'invalid_attempts': attempts}})
+                        logger.debug('Join request participant invalid (attempt %s/3) '
+                                     'chat=%s user=%s; will retry', attempts, chat_id, user_id)
+                    return True
                 raise
             status = member.status
             is_member = status in ('member', 'administrator', 'creator') or (

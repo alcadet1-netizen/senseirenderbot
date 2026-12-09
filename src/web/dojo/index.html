@@ -1087,9 +1087,9 @@
               <div class="vs-bet-presets" role="group" aria-label="Быстрые ставки" data-i18n-aria="Быстрые ставки"><button type="button" data-bet="300" aria-pressed="false">300</button><button type="button" data-bet="500" class="is-active" aria-pressed="true">500</button><button type="button" data-bet="1000" aria-pressed="false">1 000</button><button type="button" data-bet="5000" aria-pressed="false">5 000</button></div>
             </div>
             <div class="vs-challenge">
-              <div class="vs-challenge-copy"><strong data-i18n="Вызвать соперника">Вызвать соперника</strong><small data-i18n="Лично или в игровом чате · 2 минуты">Лично или в игровом чате · 2 минуты</small></div>
+              <div class="vs-challenge-copy"><strong data-i18n="Вызвать соперника">Вызвать соперника</strong><small data-i18n="Лично, в группу или по @username · 2 минуты">Лично, в группу или по @username · 2 минуты</small></div>
               <button type="button" id="vs-send"><span data-i18n="Отправить вызов">Отправить вызов</span><span aria-hidden="true">↗</span></button>
-              <div id="vs-destinations" hidden><button type="button" id="vs-dm">В личку</button><button type="button" id="vs-group">В группу</button><div id="vs-chat-panel" class="vs-chat-panel" hidden role="group" aria-label="Выбери группу"></div><div id="vs-by-name" hidden><input id="vs-handle" placeholder="@username" aria-label="Имя соперника"><button type="button" id="vs-address">Отправить ссылку</button></div></div>
+              <div id="vs-destinations"><button type="button" id="vs-group">В группу</button><button type="button" id="vs-byname-toggle" aria-expanded="false">@ Игрок</button><div id="vs-chat-panel" class="vs-chat-panel" hidden role="group" aria-label="Выбери группу"></div><div id="vs-by-name" hidden><input id="vs-handle" placeholder="@username" aria-label="Имя соперника"><button type="button" id="vs-address">Отправить ссылку</button></div></div>
               <small class="vs-challenge-note" data-i18n="Ставки резервируются при принятии вызова.">Ставки резервируются при принятии вызова.</small>
             </div>
             <div id="vs-rooms" class="vs-rooms">
@@ -1098,6 +1098,11 @@
               <button type="button" id="vs-room-create" class="vs-room-create"><span data-i18n="Создать комнату">Создать комнату</span><span class="vs-create-stake"><span id="vs-room-bet">500</span> Coin <b aria-hidden="true">＋</b></span></button>
               <small class="vs-rooms-note">Ставка спишется только когда кто-то войдёт. Комната живёт 5 минут.</small>
             </div>
+          </div>
+          <div id="vs-waiting" hidden>
+            <div class="vs-waiting-copy"><strong data-i18n="Вызов отправлен">Вызов отправлен</strong><small id="vs-waiting-dest">—</small></div>
+            <div class="vs-waiting-meta"><b id="vs-waiting-bet">—</b> Coin · <span id="vs-waiting-seconds">—</span> с</div>
+            <button type="button" id="vs-cancel" data-i18n="Отменить вызов">Отменить вызов</button>
           </div>
           <button id="vs-accept" hidden>Принять вызов</button><button id="vs-rematch" hidden>Реванш · та же ставка</button><small id="vs-ready" hidden></small><div id="vs-controls" hidden>
             <div class="vs-fight-heading"><span class="vs-eyebrow" data-i18n="ТВОЙ ХОД">ТВОЙ ХОД</span><strong data-i18n="Выбери действия">Выбери действия</strong><small data-i18n="Оба выбора скрыты до обмена">Оба выбора скрыты до обмена</small></div>
