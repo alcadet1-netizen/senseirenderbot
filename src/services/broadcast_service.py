@@ -3,14 +3,16 @@
 """
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, List, Optional
 from datetime import datetime, timezone
 
+from aiogram.exceptions import TelegramRetryAfter
+
 from src.core.config import settings
 from src.infra.mongo.client import MongoClient
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -77,12 +79,34 @@ class BroadcastService:
     def clear_pending(self):
         self._pending = None
 
+    @staticmethod
+    async def _send_with_flood_backoff(
+            send_func: Callable, uid: int, message: BroadcastMessage,
+            max_retries: int = 3) -> bool:
+        """Honor Telegram's RetryAfter instead of dropping the recipient.
+
+        aiogram raises ``TelegramRetryAfter`` when the global send limit is
+        hit. Waiting the requested time and retrying is the only correct
+        reaction: counting the recipient as failed and continuing would
+        silently drop most of a large broadcast exactly when Telegram is
+        throttling the hardest.
+        """
+        for attempt in range(max_retries + 1):
+            try:
+                return await send_func(uid, message)
+            except TelegramRetryAfter as exc:
+                if attempt >= max_retries:
+                    raise
+                await asyncio.sleep(float(exc.retry_after) + 0.1)
+        return False
+
     async def broadcast(
         self,
         message: BroadcastMessage,
         send_func: Callable,
         delay: float = 0.05,
-        on_progress: Optional[Callable] = None
+        on_progress: Optional[Callable] = None,
+        flood_retries: int = 3
     ) -> BroadcastResult:
         """Рассылка сообщений."""
         user_ids = await self.get_users()
@@ -91,7 +115,7 @@ class BroadcastService:
 
         for i, uid in enumerate(user_ids):
             try:
-                if await send_func(uid, message):
+                if await self._send_with_flood_backoff(send_func, uid, message, flood_retries):
                     result.success += 1
                 else:
                     result.failed += 1

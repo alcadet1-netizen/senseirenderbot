@@ -1,4 +1,4 @@
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
 from aiogram import Router, Bot, F
 from aiogram.types import Message, CallbackQuery
 from aiogram.fsm.context import FSMContext
@@ -28,6 +28,11 @@ async def send_msg(bot: Bot, uid: int, m: BroadcastMessage) -> bool:
         else:
             await bot.send_message(uid, m.text, parse_mode="HTML")
         return True
+    except TelegramRetryAfter:
+        # Propagate so the service's flood backoff can wait and retry;
+        # swallowing it would count throttled recipients as failures and
+        # silently drop most of a large broadcast.
+        raise
     except Exception:
         return False
 
