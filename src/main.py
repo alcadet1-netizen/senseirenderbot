@@ -170,20 +170,31 @@ import time
 
 
 async def run_with_widget_startup(polling, start_widgets):
-    """Do not postpone Bot API polling while the optional transport connects.
+    """Polling owns the process lifetime; the widget transport is optional.
 
-    A startup failure still terminates polling, matching the previous fail-fast
-    policy. Always cancel and join the remaining task before resource cleanup.
+    Native widgets are cosmetic. A failed MTProto bootstrap (cold free-tier
+    instance, minutes-long rebuild with no persistent cache, credentials)
+    must never kill the game: the failure is logged, the transport stays
+    unset and every handler falls back to Bot API. The next instance restart
+    retries the bootstrap. Polling failures still propagate and cancel the
+    widget task.
     """
     polling_task = asyncio.create_task(polling())
     widgets_task = asyncio.create_task(start_widgets())
-    try:
-        done, _ = await asyncio.wait((polling_task, widgets_task), return_when=asyncio.FIRST_COMPLETED)
-        # Propagate errors before waiting on the other task.
-        for task in done:
+
+    def _report_widget_failure(task):
+        try:
             task.result()
-        if polling_task in done:
-            return
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            logger.warning(
+                'Native widget transport unavailable; running without widgets '
+                '(Bot API fallback). Bootstrap retries on the next restart.',
+                exc_info=True)
+
+    widgets_task.add_done_callback(_report_widget_failure)
+    try:
         await polling_task
     finally:
         for task in (polling_task, widgets_task):

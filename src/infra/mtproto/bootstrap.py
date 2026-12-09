@@ -63,8 +63,11 @@ def prepare_runtime():
         try:
             unpack_source(data, scratch)
             shutil.copyfile(SCHEMA, scratch / 'telethon_generator/data/api.tl')
+            # Cold free-tier CPU is slow and the build cache does not survive
+            # an instance restart; a killed generator would only guarantee
+            # another minutes-long retry on the next boot.
             subprocess.run([sys.executable, 'setup.py', 'gen', 'tl', 'errors'],
-                           cwd=scratch, check=True, timeout=90, capture_output=True)
+                           cwd=scratch, check=True, timeout=240, capture_output=True)
             # Import in a child process to catch generator/client incompatibility
             # before a live process ever uses the generated namespace.
             subprocess.run([sys.executable, '-c',
@@ -80,7 +83,10 @@ def prepare_runtime():
                             'raw = next(c for c in types.Message.__mro__ if c.__module__ == "telethon.tl.types"); '
                             'blob = bytes(raw(id=1, peer_id=types.PeerUser(1), date=datetime.now(timezone.utc), message="smoke")); '
                             'decoded = BinaryReader(blob).tgread_object(); assert bytes(decoded) == blob'],
-                           cwd=scratch, check=True, timeout=30, capture_output=True)
+                           # Importing the generated namespace takes well over
+                           # 30s on a cold 512MB instance; the test runs in a
+                           # worker thread, so a longer bound never blocks the loop.
+                           cwd=scratch, check=True, timeout=120, capture_output=True)
             (scratch / '.ready').write_text(MARKER)
             if RUNTIME.exists():
                 shutil.rmtree(RUNTIME)
