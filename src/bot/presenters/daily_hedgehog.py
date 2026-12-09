@@ -11,6 +11,7 @@ from aiogram.types import InputMediaPhoto, BufferedInputFile
 from PIL import Image, ImageOps
 
 from src.core.exceptions import DailyAlreadyClaimedError
+from src.core.stage_metrics import stage_metrics
 from src.services.hedgehog_service import GameError
 from src.widgets.limits import RENDER_SLOTS
 
@@ -31,6 +32,28 @@ def _is_safe_filename(image_name: str) -> bool:
     return (isinstance(image_name, str) and bool(image_name)
             and os.path.basename(image_name) == image_name
             and image_name not in {'.', '..'})
+
+
+def _log_hedgehog_step(step: str, started: float) -> None:
+    """Record the step in the latency registry and log its duration."""
+    elapsed = time.monotonic() - started
+    stage_metrics.record(f'hedgehog.{step}', elapsed)
+    logger.info('Hedgehog step=%s duration_ms=%.0f', step, elapsed * 1000)
+
+
+async def _fire_typing_ack(message) -> None:
+    """Instant 'typing' so the user sees the bot working while Mongo/GridFS run.
+
+    Best-effort by design: a missing bot/chat on synthetic events or a Telegram
+    rejection must never affect the reward flow itself.
+    """
+    try:
+        bot = getattr(message, 'bot', None)
+        chat_id = getattr(getattr(message, 'chat', None), 'id', None)
+        if bot is not None and chat_id is not None:
+            await bot.send_chat_action(chat_id, 'typing')
+    except Exception:
+        logger.debug('Hedgehog typing chat action skipped', exc_info=True)
 
 
 def normalize_photo_bytes(content: bytes) -> bytes:
@@ -215,15 +238,27 @@ async def _deliver_text_fallback(message, notice, caption: str) -> bool:
 
 async def send_daily_hedgehog(message, user, container):
     logger.info('Daily hedgehog requested chat=%s user=%s', message.chat.id, user.id)
+    # Instant feedback while the profile, picture and claim round-trips run.
+    typing_task = asyncio.create_task(_fire_typing_ack(message))
     try:
-        await container.user_service.get_or_create(
-            user_id=user.id, username=user.username, first_name=user.first_name or '',
-            last_name=user.last_name, is_bot=user.is_bot)
-        # Resolve everything fallible we can before awarding the daily reward.
-        await picture(container, str(user.id))
+        try:
+            step = time.monotonic()
+            await container.user_service.get_or_create(
+                user_id=user.id, username=user.username, first_name=user.first_name or '',
+                last_name=user.last_name, is_bot=user.is_bot)
+            _log_hedgehog_step('profile', step)
+            # Resolve everything fallible we can before awarding the daily reward.
+            step = time.monotonic()
+            await picture(container, str(user.id))
+            _log_hedgehog_step('picture_preload', step)
+        finally:
+            # Reap the fire-and-forget ack without letting it delay the flow.
+            await asyncio.gather(typing_task, return_exceptions=True)
         paid = getattr(container, 'paid_hedgehog_service', None)
         if paid is not None:
+            step = time.monotonic()
             receipt = await paid.pending(user.id)
+            _log_hedgehog_step('paid_pending', step)
             if receipt:
                 from src.bot.handlers.paid_hedgehog import deliver
                 delivered = await deliver(message, container, receipt)
@@ -233,9 +268,13 @@ async def send_daily_hedgehog(message, user, container):
                         'подтверждена или уже выполнена. Проверьте баланс и сообщения; '
                         'не оплачивайте повторно. Если нужна помощь — /paysupport.', parse_mode=None)
                 return
+        step = time.monotonic()
         result, session = await container.daily_pet_service.claim(user.id)
+        _log_hedgehog_step('claim', step)
         logger.info('Daily hedgehog reward receipt ready chat=%s user=%s', message.chat.id, user.id)
+        step = time.monotonic()
         delivered = await send_reward_notice(message, user, container, result, session)
+        _log_hedgehog_step('notice', step)
         if not delivered:
             await message.answer(
                 '🦔 Награда уже сохранена. Доставка картинки ещё не подтверждена '

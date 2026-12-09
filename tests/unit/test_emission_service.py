@@ -47,8 +47,22 @@ class Collection:
                 return copy.deepcopy(doc)
         return None
 
-    def find(self, query):
+    def find(self, query, session=None):
         return Cursor([d for d in self.docs.values() if self._match(d, query)])
+
+    async def find_one_and_update(self, query, changes, return_document=False, session=None):
+        """Mirror pymongo: apply the first matching update, return the doc.
+
+        ``ReturnDocument.AFTER`` is truthy in pymongo, so a plain truthiness
+        check selects the post-update document.
+        """
+        async with self.lock:
+            for doc in self.docs.values():
+                if self._match(doc, query):
+                    before = copy.deepcopy(doc)
+                    self._apply(doc, changes)
+                    return copy.deepcopy(doc) if return_document else before
+            return None
 
     async def insert_one(self, doc):
         async with self.lock:
@@ -80,6 +94,13 @@ class Collection:
             doc[key] = doc.get(key, 0) + amount
         for key, value in changes.get("$max", {}).items():
             doc[key] = max(doc.get(key, value), value)
+        for key, spec in changes.get("$push", {}).items():
+            items = list(spec.get("$each", [spec])) if isinstance(spec, dict) else [spec]
+            arr = list(doc.get(key) or []) + items
+            if isinstance(spec, dict) and spec.get("$slice") is not None:
+                limit = spec["$slice"]
+                arr = arr[limit:] if limit < 0 else arr[:limit]
+            doc[key] = arr
 
 
 class Users(Collection):
