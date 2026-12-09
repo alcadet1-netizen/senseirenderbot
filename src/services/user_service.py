@@ -3,7 +3,7 @@
 """
 
 from pymongo.errors import DuplicateKeyError
-from typing import List, Optional
+from typing import Any, List, Optional
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from src.domain.tickets import active_ticket_filter
 from src.core.exceptions import UserNotFoundError
@@ -12,6 +12,7 @@ from src.services.level_service import LevelService
 from src.services.emission_service import EmissionService
 from src.core.constants import STARTER_XP, STARTER_COINS, STARTER_KATANA_LENGTH
 import logging
+import time
 from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
@@ -77,6 +78,36 @@ class UserService:
         self.transactions = self.db.transactions
         self.achievements = self.db.user_achievements
         self.daily_claims = self.db.daily_claims
+
+    # Leaderboard TTL cache: on a free shared Mongo tier every /senseitop
+    # query is a sort over the whole users collection on a contended
+    # cluster. Top rows are advisory, so 30 seconds of staleness costs
+    # nothing and command spam stops hammering the database. Failures are
+    # never cached — a Mongo hiccup must not blank the board for the TTL.
+    TOP_CACHE_TTL_SECONDS = 30.0
+    TOP_CACHE_MAX_ENTRIES = 64
+
+    async def _cached_top(self, kind: str, limit: int, loader, on_error: Any,
+                          offset: int = 0) -> Any:
+        """Serve one leaderboard read through the short TTL cache."""
+        cache = getattr(self, '_top_cache', None)
+        if cache is None:
+            cache = {}
+            self._top_cache = cache
+        now = time.monotonic()
+        key = (kind, int(limit), int(offset))
+        hit = cache.get(key)
+        if hit is not None and now < hit[0]:
+            return hit[1]
+        try:
+            value = await loader()
+        except Exception as e:
+            logger.error(f"Error in top '{kind}': {e}")
+            return on_error
+        if len(cache) >= self.TOP_CACHE_MAX_ENTRIES:
+            cache.clear()
+        cache[key] = (now + self.TOP_CACHE_TTL_SECONDS, value)
+        return value
 
     async def get_profile(self, user_id: int) -> Optional[dict]:
         """Получить профиль пользователя."""
@@ -236,8 +267,8 @@ class UserService:
             return []
 
     async def get_top_by_xp(self, limit: int = 10) -> List[dict]:
-        """Топ по XP."""
-        try:
+        """Топ по XP (кэшируется на короткий TTL)."""
+        async def load():
             cursor = self.users.find().sort("xp", -1).limit(limit)
             users = []
             async for user in cursor:
@@ -248,13 +279,11 @@ class UserService:
                     "level": self.level_service.get_level(user["xp"]),
                 })
             return users
-        except Exception as e:
-            logger.error(f"Error in get_top_by_xp: {e}")
-            return []
+        return await self._cached_top('xp', limit, load, on_error=[])
 
     async def get_top_by_coins(self, limit: int = 10) -> List[dict]:
-        """Топ по монетам."""
-        try:
+        """Топ по монетам (кэшируется на короткий TTL)."""
+        async def load():
             cursor = self.users.find().sort("coins", -1).limit(limit)
             users = []
             async for user in cursor:
@@ -264,13 +293,11 @@ class UserService:
                     "coins": user["coins"],
                 })
             return users
-        except Exception as e:
-            logger.error(f"Error in get_top_by_coins: {e}")
-            return []
+        return await self._cached_top('coins', limit, load, on_error=[])
 
     async def get_top_by_messages(self, limit: int = 10) -> List[dict]:
-        """Топ по сообщениям."""
-        try:
+        """Топ по сообщениям (кэшируется на короткий TTL)."""
+        async def load():
             cursor = self.users.find().sort("messages_count", -1).limit(limit)
             users = []
             async for user in cursor:
@@ -280,13 +307,11 @@ class UserService:
                     "messages": user["messages_count"],
                 })
             return users
-        except Exception as e:
-            logger.error(f"Error in get_top_by_messages: {e}")
-            return []
+        return await self._cached_top('messages', limit, load, on_error=[])
 
     async def get_top_by_tickets(self, limit: int = 10) -> List[dict]:
-        """Топ по билетам."""
-        try:
+        """Топ по билетам (кэшируется на короткий TTL)."""
+        async def load():
             # We'll need to aggregate. Only count non-burned (active) tickets.
             pipeline = [
                 {"$match": active_ticket_filter()},
@@ -311,9 +336,7 @@ class UserService:
                     "tickets": doc["count"],
                 })
             return tops
-        except Exception as e:
-            logger.error(f"Error in get_top_by_tickets: {e}")
-            return []
+        return await self._cached_top('tickets', limit, load, on_error=[])
 
     async def get_ticket_holders_paginated(self, page: int = 0, page_size: int = 20) -> dict:
         """Пагинированный список держателей билетов (без кэша)."""
@@ -368,8 +391,8 @@ class UserService:
             return {"items": [], "total": 0}
 
     async def get_top_by_streak(self, limit: int = 10) -> List[dict]:
-        """Топ по страйку."""
-        try:
+        """Топ по страйку (кэшируется на короткий TTL)."""
+        async def load():
             cursor = self.users.find().sort("daily_streak", -1).limit(limit)
             users = []
             async for user in cursor:
@@ -379,9 +402,7 @@ class UserService:
                     "streak": user["daily_streak"],
                 })
             return users
-        except Exception as e:
-            logger.error(f"Error in get_top_by_streak: {e}")
-            return []
+        return await self._cached_top('streak', limit, load, on_error=[])
 
     async def get_katana_position(self, user_id: int) -> Optional[dict]:
         """Live ordinal position, using the same ordering as /topkatana.
@@ -416,8 +437,8 @@ class UserService:
             return None
 
     async def get_top_by_katana(self, limit: int = 10, offset: int = 0) -> dict:
-        """Топ по длине катаны."""
-        try:
+        """Топ по длине катаны (кэшируется на короткий TTL)."""
+        async def load():
             cursor = self.users.find({"has_katana": True}).sort([("katana_length", -1), ("id", 1)]).skip(offset).limit(limit)
             items = []
             total = await self.users.count_documents({"has_katana": True})
@@ -428,9 +449,8 @@ class UserService:
                     "katana_length": user.get("katana_length", 0.0),
                 })
             return {"items": items, "total": total}
-        except Exception as e:
-            logger.error(f"Error in get_top_by_katana: {e}")
-            return {"items": [], "total": 0}
+        return await self._cached_top('katana', limit, load,
+                                      on_error={"items": [], "total": 0}, offset=offset)
 
     async def get_all_for_broadcast(self) -> List[int]:
         """Получить ID всех пользователей для рассылки."""
