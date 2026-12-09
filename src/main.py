@@ -338,6 +338,7 @@ async def main() -> None:
     join_watch_task = None
     emission_watch_task = None
     rooms_cleanup_task = None
+    backup_task = None
     try:
         await on_startup(bot, container)
         await container.dojo_miner_service.ensure_indexes()
@@ -352,6 +353,8 @@ async def main() -> None:
         await container.dojo_rooms.ensure_indexes()
         rooms_cleanup_task = asyncio.create_task(
             container.dojo_rooms.cleanup_loop(), name='dojo-rooms-cleanup')
+        backup_task = asyncio.create_task(
+            container.backup_service.run_daily(bot), name='economy-backups')
         from src.services.fly_service import FlyService
         await FlyService(container).ensure_indexes()
         from src.services.join_request_watch import JoinRequestWatch
@@ -403,6 +406,9 @@ async def main() -> None:
         if rooms_cleanup_task is not None:
             rooms_cleanup_task.cancel()
             await asyncio.gather(rooms_cleanup_task, return_exceptions=True)
+        if backup_task is not None:
+            backup_task.cancel()
+            await asyncio.gather(backup_task, return_exceptions=True)
         try:
             if container.native_widget_transport is not None:
                 await container.native_widget_transport.close()

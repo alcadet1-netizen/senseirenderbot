@@ -28,6 +28,7 @@ class Container:
     _dojo_upgrade_service: Optional["DojoUpgradeService"] = field(default=None, init=False, repr=False)
     _dojo_miner_service: Optional["DojoMinerService"] = field(default=None, init=False, repr=False)
     _burn_service: Optional["BurnService"] = field(default=None, init=False, repr=False)
+    _backup_service: Optional["BackupService"] = field(default=None, init=False, repr=False)
     _exchange_service: Optional["ExchangeService"] = field(default=None, init=False, repr=False)
     _achievement_service: Optional["AchievementService"] = field(default=None, init=False, repr=False)
     _level_service: Optional["LevelService"] = field(default=None, init=False, repr=False)
