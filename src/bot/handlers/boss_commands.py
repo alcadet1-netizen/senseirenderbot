@@ -21,7 +21,7 @@ from aiogram.types import (
 )
 
 from src.bot.filters import AdminFilter
-from src.core.constants import BOSS_COOLDOWN_MINUTES, BOSSES, DIAMOND_EMOJI
+from src.core.constants import BOSSNY_BOSS_ID, BOSS_COOLDOWN_MINUTES, BOSSES, DIAMOND_EMOJI
 from src.core.container import Container
 from src.core.visuals import Visuals
 
@@ -87,6 +87,38 @@ def get_boss_keyboard():
 from src.bot.presenters.boss_presenter import BossPresenter
 render_boss_caption = BossPresenter.render_boss_caption
 
+def _is_animation_media(image_path: str) -> bool:
+    """GIF/MP4 отправляются как анимация, остальное — фото."""
+    return image_path.lower().endswith((".gif", ".mp4"))
+
+
+async def _send_boss_animation(bot, chat_id, boss_id, image_path, caption, keyboard, container):
+    """Отправляет GIF-карточку босса; кэширует file_id, чтобы не заливать
+    тяжёлую анимацию заново при каждом запуске (важно на free Render)."""
+    cache = container.mongo_client.database.boss_media
+    kwargs = dict(chat_id=chat_id, caption=caption, parse_mode="HTML",
+                  reply_markup=keyboard)
+    cached = None
+    try:
+        cached = await cache.find_one({"_id": boss_id})
+    except Exception:
+        pass
+    if cached and cached.get("file_id"):
+        try:
+            return await bot.send_animation(animation=cached["file_id"], **kwargs)
+        except Exception:
+            logger.warning("Cached boss animation file_id rejected; re-uploading")
+    msg = await bot.send_animation(animation=FSInputFile(image_path), **kwargs)
+    file_id = getattr(getattr(msg, "animation", None), "file_id", None)
+    if file_id:
+        try:
+            await cache.update_one({"_id": boss_id},
+                                   {"$set": {"file_id": file_id}}, upsert=True)
+        except Exception:
+            logger.warning("Could not cache boss animation file_id")
+    return msg
+
+
 async def launch_boss(
     bot, chat_id, boss_id, container, duration=None, reward_settings=None
 ):
@@ -112,7 +144,12 @@ async def launch_boss(
     caption = render_boss_caption(state)
 
     msg = None
-    if image_path:
+    if image_path and _is_animation_media(image_path):
+        msg = await _send_boss_animation(
+            bot, chat_id, boss_id, image_path, caption,
+            get_boss_keyboard(), container
+        )
+    elif image_path:
         msg = await bot.send_photo(
             chat_id=chat_id,
             photo=FSInputFile(image_path),
@@ -140,6 +177,35 @@ async def launch_boss(
 from aiogram.fsm.context import FSMContext
 from src.bot.handlers.boss_editor import BossEditorFSM
 
+def random_boss_for_battle() -> str:
+    """Сезонные боссы вызываются только своей командой, не случайным пулом."""
+    return random.choice([boss_id for boss_id, cfg in BOSSES.items()
+                          if not cfg.get("seasonal")])
+
+
+@router.message(Command("senseibossny"))
+async def sensei_boss_ny(message: Message, command: CommandObject, container: Container):
+    """🎄 Новогодний босс «Дед Хэшблейд»: механики /senseiboss + дары и куранты."""
+    if message.chat.type in {'group', 'supergroup'}:
+        member = await message.bot.get_chat_member(message.chat.id, message.from_user.id)
+        if member.status not in {'administrator', 'creator'}:
+            await message.answer('⛔ Запускать босса может администратор чата.')
+            return
+    elif not await AdminFilter()(message):
+        return
+    try:
+        hours = float(command.args or '1')
+        if not math.isfinite(hours) or not 0 < hours <= 24:
+            raise ValueError
+    except ValueError:
+        await message.answer('🎄 /senseibossny 1 — Дед Хэшблейд на 1 час. Допустимо: больше 0, до 24 часов.')
+        return
+    try:
+        await launch_boss(message.bot, message.chat.id, BOSSNY_BOSS_ID, container, duration=hours)
+    except ValueError as exc:
+        await message.answer(str(exc))
+
+
 @router.message(Command("senseiboss"))
 async def sensei_boss(message: Message, command: CommandObject, container: Container, state: FSMContext):
     boss_service = container.boss_service
@@ -156,7 +222,7 @@ async def sensei_boss(message: Message, command: CommandObject, container: Conta
             await message.answer('⚔️ /senseiboss 1 — случайный босс на 1 час. Допустимо: больше 0, до 24 часов.')
             return
         try:
-            await launch_boss(message.bot, message.chat.id, random.choice(list(BOSSES)), container, duration=hours)
+            await launch_boss(message.bot, message.chat.id, random_boss_for_battle(), container, duration=hours)
         except ValueError as exc:
             await message.answer(str(exc))
         return
@@ -386,6 +452,21 @@ async def process_boss_attack(event: CallbackQuery | Message, container: Contain
             # The hit was already applied. Never retry an ambiguous payout or
             # suppress its damage message because a reward lookup/transfer failed.
             logger.exception('Boss GRAM receipt requires reconciliation')
+
+    # 🎄 Сезонные дары: случайные сундуки/Coin-бонус за удар и подарок
+    # автора 12-го удара («Бой курантов»). Никогда не ломают боевой поток.
+    if state.get("seasonal") and result in ("hit", "killed") and actual_dmg > 0:
+        hit_count = int((state.get("hits", {}).get(str(user_id)) or {}).get("count", 0))
+        try:
+            from src.services.bossny_service import apply_hit_extras, grant_midnight_gift
+            if result_obj.event == "ny_midnight":
+                ny_lines = await grant_midnight_gift(container, state, user_id, hit_count)
+            else:
+                ny_lines = await apply_hit_extras(container, state, user_id, hit_count)
+            if ny_lines:
+                alert_text += "\n" + "\n".join(ny_lines)
+        except Exception:
+            logger.exception("bossny extras failed; hit and card unaffected")
 
     # Send hit result + GRAM reward announcement as ONE message in the chat
     # (kept in chat — not auto-deleted, so players can see the outcome)

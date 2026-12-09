@@ -16,6 +16,8 @@ from typing import Optional, Dict, List, Any, Union
 
 from src.core.config import settings
 from src.core.constants import (
+    BOSSNY_CHIME_STEPS,
+    BOSSNY_FREEZE_SECONDS,
     BOSS_COOLDOWN_MINUTES,
     BOSS_ULT_COOLDOWN_HOURS,
     BOSS_ULT_REQUIRED_HITS,
@@ -296,6 +298,12 @@ class BossService:
             "updated_at": datetime.now(timezone.utc)
         }
 
+        if boss_config.get("seasonal"):
+            # «Бой курантов»: коллективный счётчик до полуночи + подарок.
+            state["seasonal"] = True
+            state["ny_chimes"] = 0
+            state["ny_chimes_total"] = 0
+
         try:
             await self.boss_state.update_one(
                 {'_id':'boss_state', '$or':[
@@ -468,6 +476,21 @@ class BossService:
                 # Apply damage
                 actual_damage = min(current_hp, damage)
                 state["hp"] -= actual_damage
+
+                # --- 🎄 «Бой курантов» (seasonal boss) ---
+                # Каждый успешный удар приближает полночь; 12 ударов —
+                # Новый год: Дед заморожен (урон ×2 через weakness), автор
+                # удара получает подарок (начисляет обработчик команды).
+                if state.get("seasonal"):
+                    ny_chimes = int(state.get("ny_chimes", 0)) + 1
+                    state["ny_chimes_total"] = int(state.get("ny_chimes_total", 0)) + 1
+                    # Если событие уже занято порогом HP или щитом, полночь
+                    # бьёт на следующем успешном ударе — счётчик не сбрасываем.
+                    if ny_chimes >= BOSSNY_CHIME_STEPS and not event:
+                        ny_chimes = 0
+                        state["weakness_until"] = now + BOSSNY_FREEZE_SECONDS
+                        event = "ny_midnight"
+                    state["ny_chimes"] = ny_chimes
 
                 # Check thresholds (only if no break_started event)
                 new_hp_percent = (state["hp"] / max_hp) * 100

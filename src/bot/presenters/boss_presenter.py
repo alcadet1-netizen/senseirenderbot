@@ -2,7 +2,7 @@
 import html
 import time
 from datetime import datetime, timezone
-from src.core.constants import BOSSES, BOSS_COOLDOWN_MINUTES, DIAMOND_EMOJI
+from src.core.constants import BOSSES, BOSSNY_CHIME_STEPS, BOSS_COOLDOWN_MINUTES, DIAMOND_EMOJI
 
 
 def clean(value, limit=32):
@@ -38,7 +38,12 @@ class BossPresenter:
             phase = 'IV · Последний рывок' if percent <= 10 else 'III · Финальная фаза' if percent <= 25 else 'II · Ярость' if percent <= 50 else 'I · Начало боя'
             lines += [f'🔥 <b>{phase}</b>']
             if state.get('weakness_until', 0) > now:
-                lines += ['🎯 <b>Уязвимость · урон ×2</b>']
+                lines += ['❄️ <b>Бой курантов · урон ×2</b>' if state.get('seasonal')
+                          else '🎯 <b>Уязвимость · урон ×2</b>']
+            if state.get('seasonal'):
+                chimes = max(0, int(state.get('ny_chimes', 0)))
+                lines += [f'🕛 Куранты: <b>{chimes}/{BOSSNY_CHIME_STEPS}</b> · '
+                          'каждый удар — скрип стрелок']
             if state.get('combo_count', 0) > 1:
                 lines += [f'⚔️ Серия: {int(state["combo_count"])}']
             if state.get('deadline'):
@@ -71,6 +76,9 @@ class BossPresenter:
                       f'⚔️ Атака · перерыв {BOSS_COOLDOWN_MINUTES} мин. · ⚡ ульта или /ulta',
                       'Катана + уровень 5+. GRAM — случайный бонус, не гарантия.',
                       '⚠️ При побеге: −100 Coin с участника.']
+            if config.get('seasonal'):
+                lines += ['🎄 Сундуки (1–3) и Coin-бонусы — случайные дары за удар;',
+                          f'{BOSSNY_CHIME_STEPS} ударов = бой курантов: урон ×2 + подарок.']
         if last_action:
             # Public argument is plain text, not trusted HTML.
             lines += [clean(last_action, 64)]

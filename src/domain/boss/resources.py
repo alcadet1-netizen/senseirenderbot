@@ -56,6 +56,8 @@ def get_boss_list_keyboard() -> InlineKeyboardMarkup:
     buttons = []
     row = []
     for boss_id, boss_info in BOSSES.items():
+        if boss_info.get('seasonal'):
+            continue  # сезонный босс вызывается только /senseibossny
         # Create callback data string matching BossEditorCallback format: boss_edit:set_boss:<boss_id>
         callback_data = f"boss_edit:set_boss:{boss_id}"
         name = boss_info['name']
