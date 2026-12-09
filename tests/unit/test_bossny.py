@@ -247,18 +247,23 @@ class Collection:
     async def insert_one(self, doc, **kw):
         self.docs[doc['_id']] = copy.deepcopy(doc)
 
-    async def find_one_and_update(self, query, changes, upsert=False, **kw):
+    async def find_one_and_update(self, query, changes, upsert=False,
+                                  return_document=False, **kw):
+        """Честная семантика Mongo: по умолчанию возвращается документ ДО
+        обновления; AFTER — только при return_document=ReturnDocument.AFTER
+        (ReturnDocument.AFTER == True, BEFORE == False)."""
         doc = self._find(query)
         if doc is None:
-            if not upsert or not kw.get('return_document', False):
+            if not upsert:
                 return None
             doc = {k: v for k, v in query.items() if not isinstance(v, dict)}
             self.docs[doc.get('_id', doc.get('id', len(self.docs)))] = doc
+        before = copy.deepcopy(doc)
         for key, val in changes.get('$inc', {}).items():
             doc[key] = doc.get(key, 0) + val
         for key, val in changes.get('$set', {}).items():
             doc[key] = val
-        return copy.deepcopy(doc)
+        return copy.deepcopy(doc) if return_document else before
 
 
 def make_container(user_id=7):
@@ -514,17 +519,20 @@ async def test_first_claimer_wins_others_lose(rng_controllable, monkeypatch):
     gift_id = next(iter(db.bossny_gifts.docs))
 
     first = NS(id=7, username='u', first_name='Вася', is_bot=False)
-    status, alert, _ = await claim_gift(container, gift_id, first)
+    status, alert, doc = await claim_gift(container, gift_id, first)
     assert status == 'claimed'
     assert 'билет' in alert and db.tickets.docs  # билет реально выдан
     code = next(iter(db.tickets.docs.values()))['code']
     assert code in alert
+    # AFTER-документ: ник победителя сохранён и доступен для публичной карточки
+    assert doc['claimed_by'] == 7
+    assert doc['claimed_name'] == 'Вася' and doc['claimed_username'] == 'u'
 
     second = NS(id=8, username='v', first_name='Петя', is_bot=False)
     db.users.docs[8] = {'_id': 8, 'id': 8, 'coins': 0, 'username': 'v'}
-    status2, alert2, doc = await claim_gift(container, gift_id, second)
-    assert status2 == 'taken' and 'Вася' in alert2
-    assert doc['claimed_by'] == 7 and len(db.tickets.docs) == 1
+    status2, alert2, doc2 = await claim_gift(container, gift_id, second)
+    assert status2 == 'taken' and '@u' in alert2  # ник, не «другой игрок»
+    assert len(db.tickets.docs) == 1
 
 
 @pytest.mark.asyncio
@@ -578,3 +586,38 @@ async def test_prize_chest_roll_is_within_1_2(rng_controllable, monkeypatch):
     monkeypatch.setattr('src.services.bossny_service.random.random', lambda: 0.5)
     monkeypatch.setattr('src.services.bossny_service.random.randint', lambda a, b: b)
     assert roll_gift_prize() == ('chest', 2)
+
+
+# ═══ Ник победителя в публичном сообщении ═══
+
+def test_claimer_mention_prefers_username():
+    from src.services.bossny_service import claimer_mention_html, claimer_mention_plain
+    doc = {'claimed_by': 7, 'claimed_name': 'Вася', 'claimed_username': 'u'}
+    assert claimer_mention_plain(doc) == '@u'
+    assert claimer_mention_html(doc) == '@u'
+    doc = {'claimed_by': 7, 'claimed_name': 'Вася', 'claimed_username': ''}
+    assert claimer_mention_plain(doc) == 'Вася'
+    html = claimer_mention_html(doc)
+    assert 'tg://user?id=7' in html and 'Вася' in html and '<' in html
+    # без всего — честный фолбэк, без падений
+    assert claimer_mention_plain({}) == 'другой игрок'
+    assert 'игрок' in claimer_mention_html({})
+    # имя экранируется от HTML-инъекций
+    evil = {'claimed_by': 9, 'claimed_name': '<b>x</b>', 'claimed_username': ''}
+    assert '<b>' not in claimer_mention_html(evil)
+
+
+@pytest.mark.asyncio
+async def test_claimed_card_uses_return_document_after(fake_transactions, rng_controllable):
+    """Регрессия: Mongo возвращает ДО-документ без AFTER — ник терялся,
+    и чат видел «Подарок забрал игрок!» вместо ника."""
+    from src.services.bossny_service import claim_gift
+
+    container, db = make_container()
+    db.bossny_gifts.docs['g9'] = {'_id': 'g9', 'status': 'pending',
+                                  'expires_at': time.time() + 60}
+    user = NS(id=7, username='ny_pro', first_name='Вася', is_bot=False)
+    status, alert, doc = await claim_gift(container, 'g9', user)
+    assert status == 'claimed'
+    assert doc['claimed_username'] == 'ny_pro'   # иначе карточка не покажет ник
+    assert doc['status'] == 'claimed'

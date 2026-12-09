@@ -12,6 +12,10 @@ import time
 import uuid
 from datetime import datetime, timezone
 
+from pymongo import ReturnDocument
+
+from src.core.visuals import Visuals
+
 from src.core.constants import (
     BOSSNY_CHEST_CHANCE,
     BOSSNY_CHEST_MAX,
@@ -141,9 +145,29 @@ GIFT_TEXT = (
     f"⏳ {BOSSNY_GIFT_LIFETIME} секунд — потом подарок уплывёт."
 )
 GIFT_BUTTON_TEXT = "🎁 Забрать подарок"
-CLAIMED_TEXT = "🎁 Подарок забрал {name}!"
+CLAIMED_TEXT = "🎁 Подарок забрал {mention}!"
 EXPIRED_TEXT = "❄️ Подарок уплыл — никто не успел."
 CLAIM_CALLBACK_PREFIX = "bossny_gift:"
+
+
+def claimer_mention_plain(doc: dict) -> str:
+    """Ник для alert-кнопок (plain text, без HTML)."""
+    username = doc.get("claimed_username")
+    if username:
+        return f"@{username}"
+    return doc.get("claimed_name") or "другой игрок"
+
+
+def claimer_mention_html(doc: dict) -> str:
+    """Ник для сообщений: @username или кликабельная ссылка на профиль."""
+    username = doc.get("claimed_username")
+    if username:
+        return f"@{username}"
+    name = Visuals.escape(doc.get("claimed_name") or "игрок")
+    user_id = doc.get("claimed_by")
+    if user_id:
+        return f'<a href="tg://user?id={user_id}">{name}</a>'
+    return name
 
 
 def roll_gift_prize() -> tuple:
@@ -238,14 +262,18 @@ async def claim_gift(container, gift_id: str, user) -> tuple:
         {"_id": gift_id, "status": "pending", "expires_at": {"$gt": time.time()}},
         {"$set": {"status": "claimed", "claimed_by": user.id,
                   "claimed_name": user.first_name or user.username or f"User {user.id}",
+                  "claimed_username": user.username or "",
                   "prize": list(prize),
-                  "claimed_at": datetime.now(timezone.utc)}})
+                  "claimed_at": datetime.now(timezone.utc)}},
+        # Mongo по умолчанию возвращает документ ДО обновления: без AFTER
+        # публичное сообщение теряло ник победителя и писало «игрок».
+        return_document=ReturnDocument.AFTER)
     if claimed is None:
         doc = await db.bossny_gifts.find_one({"_id": gift_id})
         if doc is None:
             return ("missing", "Этот подарок из другого боя.", None)
         if doc.get("status") == "claimed":
-            who = doc.get("claimed_name") or "другой игрок"
+            who = claimer_mention_plain(doc)
             return ("taken", f"Не успел — подарок уже забрал {who}.", doc)
         # Честно помечаем истёкший подарок, чтобы кнопка не оставалась «живой».
         await db.bossny_gifts.update_one(
