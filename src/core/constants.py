@@ -345,8 +345,24 @@ BOSSES: Dict[str, Dict] = {
          "coins_reward": 50000, 
          "ticket_chance": 1.0, 
          "reward": "50000 монет, Билет (100%)",
-     } 
- } 
+     }, 
+
+     # ═══════════════════════════════════════════════════════════════
+     # 🎄 СЕЗОННЫЙ: НОВОГОДНИЙ БОСС (только /senseibossny,
+     #   в случайный пул /senseiboss и редактор не попадает)
+     # ═══════════════════════════════════════════════════════════════
+
+     "ded_hashblade": {
+         "name": "🎅 НОВОГОДНИЙ БОСС: «Дед Хэшблейд»",
+         "hp": 12000,
+         "damage_range": (55, 115),
+         "folder": "src/infra/storage/bosses/ded_hashblade",
+         "coins_reward": 25000,
+         "ticket_chance": 0.8,
+         "reward": "25000 монет, Билет (80%)",
+         "seasonal": True,
+     }
+ }
  
  # ═══════════════════════════════════════════════════════════════
 # 📊 СВОДКА БОССОВ
@@ -368,6 +384,21 @@ def get_boss_by_tier(tier: str) -> List[str]:
 TOTAL_BOSSES = len(BOSSES)  # 20
 TOTAL_HP = sum(b["hp"] for b in BOSSES.values())  # 62,300
 TOTAL_REWARDS = sum(b["coins_reward"] for b in BOSSES.values())  # 187,050
+
+# ═══ 🎄 НОВОГОДНИЙ БОСС: «Дед Хэшблейд» (/senseibossny) ═══
+BOSSNY_BOSS_ID = "ded_hashblade"
+# «Бой курантов»: каждый успешный удар — один скрип часовой стрелки;
+# 12 ударов = полночь: Дед заморожен (урон ×2) на BOSSNY_FREEZE секунд,
+# автор удара получает подарок-сундуки. Счётчик сбрасывается — цикл заново.
+BOSSNY_CHIME_STEPS = 12
+BOSSNY_FREEZE_SECONDS = 30
+BOSSNY_MIDNIGHT_CHESTS = 5
+# Случайные дары за удар (не каждому): сундуки CHANCE и Coin-бонус.
+BOSSNY_CHEST_CHANCE = 0.30
+BOSSNY_CHEST_MAX = 3
+BOSSNY_COIN_CHANCE = 0.25
+BOSSNY_COIN_MIN = 50
+BOSSNY_COIN_MAX = 500
 
 # ДОСТИЖЕНИЯ
 ACHIEVEMENTS: Dict[str, Dict] = {
