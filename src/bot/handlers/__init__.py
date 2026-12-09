@@ -57,6 +57,10 @@ def setup_routers() -> Router:
     main_router.include_router(paid_hedgehog_router)
     main_router.include_router(donate_router)
 
+    # Language choice: callbacks must not be swallowed by text routers.
+    from src.bot.language_menu import router as language_menu_router
+    main_router.include_router(language_menu_router)
+
     # Порядок важен!
     # 1. Игровые роутеры (банзай, боссы, проверка сенсея, рулетка, бомба, волна)
     #    — первыми, потому что активная игра должна перехватывать текстовые сообщения

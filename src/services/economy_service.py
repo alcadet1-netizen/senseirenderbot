@@ -305,6 +305,7 @@ class EconomyService:
                 "new_coins": user.get("coins", 0.0),
                 "messages_count": user.get("messages_count", 0),
                 "starter_coins": starter_amount,
+                "language": user.get("language"),
             }
             logger.debug(f"[ECONOMY] process_message_reward result for user {user_id}: {result}")
             return result

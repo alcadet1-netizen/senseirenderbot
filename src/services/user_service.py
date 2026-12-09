@@ -109,6 +109,17 @@ class UserService:
         cache[key] = (now + self.TOP_CACHE_TTL_SECONDS, value)
         return value
 
+    async def set_language(self, user_id: int, lang: str) -> None:
+        """Persist the user's notification language ('ru'/'en')."""
+        await self.users.update_one({'id': user_id}, {'$set': {'language': lang}})
+
+    async def mark_hint(self, user_id: int, key: str) -> bool:
+        """Atomically claim one onboarding hint; True means "we show it"."""
+        result = await self.users.update_one(
+            {'id': user_id, f'hints.{key}': {'$ne': True}},
+            {'$set': {f'hints.{key}': True}})
+        return result.matched_count == 1
+
     async def get_profile(self, user_id: int) -> Optional[dict]:
         """Получить профиль пользователя."""
         try:

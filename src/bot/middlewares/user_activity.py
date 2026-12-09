@@ -39,6 +39,7 @@ from aiogram.types import Message, User, CallbackQuery
 from src.core.constants import RANDOM_MESSAGE_CHANCE, THROTTLE_RATE_LIMIT_MESSAGES
 from src.core.stage_metrics import stage_metrics
 from src.core.telegram_outgoing import send_with_backoff
+from src.core import i18n
 from src.core.container import Container
 from src.core.visuals import Visuals
 from src.services.throttle_service import ThrottleService
@@ -101,6 +102,7 @@ class ActivityConfig:
 class NotificationType(Enum):
     """Типы уведомлений."""
     STARTER_KIT = auto()
+    ONBOARDING = auto()
     LEVEL_UP = auto()
     ACHIEVEMENT = auto()
     TICKET = auto()
@@ -146,6 +148,7 @@ class RewardResult:
     new_coins: int = 0
     level_up: Optional[LevelUpData] = None
     ticket: Optional[TicketData] = None
+    language: Optional[str] = None
     error: Optional[str] = None
 
 
@@ -359,16 +362,25 @@ class DefaultNotificationFormatter:
         100: "🌠",
     }
 
-    def format_level_up(self, user: User, data: LevelUpData) -> str:
+    def format_level_up(self, user: User, data: LevelUpData,
+                        language: Optional[str] = None) -> str:
         """Форматирует уведомление о повышении уровня."""
         username = user.username or user.full_name or "Sensei User"
+        if i18n.normalize(language) == 'en':
+            # EN users get the localized chrome; rank names arrive RU later.
+            lines = [i18n.tr('en', 'level_up', level=data.new_level)]
+            if data.level_name:
+                lines.append(i18n.tr('en', 'level_up.name', name=data.level_name))
+            lines.append(username)
+            return '\n'.join(lines)
         return Visuals.get_level_up_animation(
             level=data.new_level,
             level_name=data.level_name,
             username=username
         )
 
-    def format_achievement(self, user: User, data: AchievementData) -> str:
+    def format_achievement(self, user: User, data: AchievementData,
+                           language: Optional[str] = None) -> str:
         """Форматирует уведомление о достижении."""
         emoji = self.RARITY_EMOJI.get(data.rarity, "🏆")
 
@@ -395,24 +407,30 @@ class DefaultNotificationFormatter:
         # Line 2: Description
         line2 = description
 
+        if i18n.normalize(language) == 'en':
+            header = i18n.tr('en', 'achievement.unlock')
+            return f"{emoji} <code>{header}\n{line1}\n{line2}</code>"
         return f"{emoji} <code>{line1}\n{line2}</code>"
 
-    def format_ticket(self, user: User, data: TicketData) -> str:
+    def format_ticket(self, user: User, data: TicketData,
+                      language: Optional[str] = None) -> str:
         """Форматирует уведомление о новом билете."""
+        en = i18n.normalize(language) == 'en'
         builder = (
             MessageBuilder()
-            .title("🎫 Новый билет!")
+            .title(i18n.tr('en', 'ticket.title') if en else "🎫 Новый билет!")
             .separator()
             .blank_line()
             .mention(user)
             .blank_line()
-            .field("Код", "", "🎟")
+            .field(i18n.tr('en', 'ticket.code') if en else "Код", "", "🎟")
         )
 
         # Код билета отдельно для копирования
         builder.code(data.code)
         builder.blank_line()
-        builder.italic("Используй в следующем розыгрыше!")
+        builder.italic("Use it in the next lottery!" if en
+                       else "Используй в следующем розыгрыше!")
 
         return builder.build()
 
@@ -635,25 +653,31 @@ class ActivityProcessor:
             logger.debug(f"Reward processing failed for {user.id}: {result.error}")
             return notifications
 
+        # Onboarding hints ride the reward result (exact message milestones,
+        # atomically claimed flags, localized by the chosen language).
+        with _timed_activity_stage("onboarding"):
+            notifications.extend(
+                await self._maybe_onboarding_hints(user, chat_id, result))
+
         # A new profile is created once; this notice never grants anything.
         if result.starter_coins is not None and not user.is_bot:
             notifications.append(Notification(
                 type=NotificationType.STARTER_KIT, user=user, chat_id=chat_id,
-                text=Visuals.welcome_bonus_message(
-                    user.username or user.full_name or f"User {user.id}",
-                    coins=result.starter_coins),
+                text=self._format_starter_kit(user, result),
                 priority=100,
             ))
 
         # Создаём уведомления
         if result.level_up and self._config.enable_level_notifications:
             notifications.append(
-                self._create_level_up_notification(user, chat_id, result.level_up)
+                self._create_level_up_notification(user, chat_id, result.level_up,
+                                                  language=result.language)
             )
 
         if result.ticket and self._config.enable_ticket_notifications:
             notifications.append(
-                self._create_ticket_notification(user, chat_id, result.ticket)
+                self._create_ticket_notification(user, chat_id, result.ticket,
+                                                 language=result.language)
             )
 
         # Проверяем достижения
@@ -713,20 +737,54 @@ class ActivityProcessor:
                 new_coins=raw_result.get("new_coins", 0),
                 level_up=level_up_data,
                 ticket=ticket_data,
+                language=raw_result.get("language"),
             )
 
         except Exception as e:
             logger.error(f"Error processing reward for user {user.id}: {e}")
             return RewardResult(success=False, error=str(e))
 
+    # Exact message milestones for one-time hints; flags are claimed
+    # atomically in the profile, so parallel updates never duplicate.
+    HINT_STEPS = {'dojo': 3, 'daily': 10, 'help': 25}
+
+    async def _maybe_onboarding_hints(self, user: User, chat_id: int,
+                                      result: RewardResult) -> List[Notification]:
+        hints: List[Notification] = []
+        lang = result.language
+        for key, milestone in self.HINT_STEPS.items():
+            if result.messages_count != milestone:
+                continue
+            try:
+                claimed = await self._container.user_service.mark_hint(user.id, key)
+            except Exception:
+                logger.debug('Hint claim failed user=%s key=%s', user.id, key)
+                continue
+            if claimed:
+                hints.append(Notification(
+                    type=NotificationType.ONBOARDING, user=user, chat_id=chat_id,
+                    text=i18n.tr(lang, f'hint.{key}'), priority=2, silent=True,
+                ))
+        return hints
+
+    @staticmethod
+    def _format_starter_kit(user: User, result: RewardResult) -> str:
+        """RU keeps the classic Visuals card; EN gets the localized kit."""
+        name = user.username or user.full_name or f"User {user.id}"
+        if i18n.normalize(result.language) == 'en':
+            return i18n.tr('en', 'starter.title', mention=name,
+                           coins=int(result.starter_coins or 0))
+        return Visuals.welcome_bonus_message(name, coins=result.starter_coins)
+
     def _create_level_up_notification(
         self,
         user: User,
         chat_id: int,
-        level_up: LevelUpData
+        level_up: LevelUpData,
+        language: Optional[str] = None,
     ) -> Notification:
         """Создаёт уведомление о повышении уровня."""
-        text = self._formatter.format_level_up(user, level_up)
+        text = self._formatter.format_level_up(user, level_up, language=language)
         return Notification(
             type=NotificationType.LEVEL_UP,
             user=user,
@@ -739,10 +797,11 @@ class ActivityProcessor:
         self,
         user: User,
         chat_id: int,
-        ticket: TicketData
+        ticket: TicketData,
+        language: Optional[str] = None,
     ) -> Notification:
         """Создаёт уведомление о новом билете."""
-        text = self._formatter.format_ticket(user, ticket)
+        text = self._formatter.format_ticket(user, ticket, language=language)
         return Notification(
             type=NotificationType.TICKET,
             user=user,
@@ -781,7 +840,8 @@ class ActivityProcessor:
                     icon=ach.get("icon", "🏆"),
                 )
 
-                text = self._formatter.format_achievement(user, achievement_data)
+                text = self._formatter.format_achievement(
+                    user, achievement_data, language=result.language)
                 notification = Notification(
                     type=NotificationType.ACHIEVEMENT,
                     user=user,
