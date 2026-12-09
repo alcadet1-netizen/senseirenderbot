@@ -3,6 +3,7 @@
 """
 
 import random
+from src.core.visuals import Visuals
 from datetime import datetime
 
 from aiogram import Router, F
@@ -164,7 +165,7 @@ async def _show_dojo_status(message: Message):
             if remaining > 0:
                 text += f"🔮 Осталось: ~{int(remaining // 60)} мин.\n"
             else:
-                text += "⚠️ Сенсей задерживается...\n"
+                text += f"{Visuals.random_warning_emoji()} Сенсей задерживается...\n"
         
         text += "\n<i>Ученики страдают у входа</i> 😢"
         

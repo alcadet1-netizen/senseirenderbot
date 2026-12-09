@@ -10,9 +10,12 @@ from typing import List, Dict, Any, Tuple, Sequence, Optional
 
 from src.core.constants import (
     BOSS_ATTACK_EMOJI_IDS,
+    COLD_EMOJI_IDS,
     DIAMOND_CUSTOM_EMOJI_ID,
     DIAMOND_EMOJI,
+    FIRE_EMOJI_IDS,
     GIFT_EMOJI_IDS,
+    WARNING_EMOJI_IDS,
     EXCHANGE_COINS_TO_TICKET,
     EXCHANGE_TICKET_TO_COINS,
     PLAYER_GUIDE_URL,
@@ -395,7 +398,8 @@ class Visuals:
 
     @staticmethod
     def fire() -> str:
-        return "🔥"
+        """🔥 для HTML-текстов; в арифметике/plain используйте fire_raw()."""
+        return Visuals.random_fire_emoji()
 
     @staticmethod
     def diamond_raw() -> str:
@@ -424,6 +428,38 @@ class Visuals:
     def random_gift_emoji(cls) -> str:
         """🎁 в подарках -> случайный премиум-эмодзи."""
         return cls.random_premium_emoji(GIFT_EMOJI_IDS, "🎁")
+
+    @classmethod
+    def random_fire_emoji(cls) -> str:
+        """🔥 -> случайный премиум-эмодзи огня."""
+        return cls.random_premium_emoji(FIRE_EMOJI_IDS, "🔥")
+
+    @classmethod
+    def random_warning_emoji(cls) -> str:
+        """⚠️ -> случайный премиум-эмодзи предупреждения."""
+        return cls.random_premium_emoji(WARNING_EMOJI_IDS, "⚠️")
+
+    @classmethod
+    def random_cold_emoji(cls) -> str:
+        """❄️ -> случайный премиум-эмодзи снега/холода."""
+        return cls.random_premium_emoji(COLD_EMOJI_IDS, "❄️")
+
+    _PREMIUMIZABLE = {"🔥": "random_fire_emoji",
+                      "⚠️": "random_warning_emoji",
+                      "❄️": "random_cold_emoji"}
+
+    @classmethod
+    def premiumize(cls, text: str) -> str:
+        """Заменяет каждый 🔥/⚠️/❄️ в тексте на независимый случайный
+        премиум-эмодзи. Только для текстов, отправляемых с HTML-парсингом:
+        в alert/callback.answer и plain-текстах тег показался бы буквально.
+        Уже вставленные tg-emoji не задеты."""
+        if not text:
+            return text
+        for base, helper in cls._PREMIUMIZABLE.items():
+            if base in text:
+                text = text.replace(base, getattr(cls, helper)())
+        return text
 
     @staticmethod
     def diamond() -> str:
@@ -831,7 +867,7 @@ class Visuals:
             cls.frame_line_left(f"🏭 Текущая эмиссия: {cls._fmt_coins(emitted)}", w),
             cls.frame_line_left(f"🎚 Лимит: {cls._fmt_coins(cap)}", w),
             cls.frame_line_left(f"🟢 Осталось по оценке: {cls._fmt_coins(remaining)}", w),
-            cls.frame_line_left(f"🔥 Сожжено: {cls._fmt_coins(burned)}", w),
+            cls.frame_line_left(f"{cls.random_fire_emoji()} Сожжено: {cls._fmt_coins(burned)}", w),
             cls.frame_line_left(f"↩️ Из автобана: {cls._fmt_coins(confiscated)}", w),
             cls.frame_separator_left(w),
             cls.frame_line_left("📊 Статистика:", w),
@@ -840,7 +876,7 @@ class Visuals:
             cls.frame_separator_left(w),
             cls.frame_line_left("🎫 Билеты:", w),
             cls.frame_line_left(f"🛒 Куплено: {tickets_bought}", w),
-            cls.frame_line_left(f"🔥 Сожжено: {tickets_burned}", w),
+            cls.frame_line_left(f"{cls.random_fire_emoji()} Сожжено: {tickets_burned}", w),
             cls.frame_line_left(f"🏷 Активно: {tickets.get('active', 0)}", w),
             cls.frame_bottom_left(w),
         ]
@@ -1107,7 +1143,7 @@ class Visuals:
             cls.frame_line_left(f"⚡ +{xp} XP", w),
             cls.frame_line_left(f"💰 +{coins:.2f} монет", w),
             cls.frame_separator_left(w),
-            cls.frame_line_left(f"🔥 Страйк: {streak} дн.", w),
+            cls.frame_line_left(f"{cls.random_fire_emoji()} Страйк: {streak} дн.", w),
         ]
         
         if bonus_xp > 0 or bonus_coins > 0:

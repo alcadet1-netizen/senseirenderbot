@@ -232,11 +232,11 @@ async def sensei_boss(message: Message, command: CommandObject, container: Conta
     # Check if boss exists
     current_state = await boss_service.get_state()
     if current_state and not current_state.get("is_dead") and not current_state.get("is_expired") and current_state.get("hp", 0) > 0:
-        await message.answer("⚠️ Бой уже идет!")
+        await message.answer(f"{Visuals.random_warning_emoji()} Бой уже идет!", parse_mode="HTML")
         return
 
     if message.chat.type != "private":
-        await message.answer("⚠️ Настройка босса доступна только в ЛС.")
+        await message.answer(f"{Visuals.random_warning_emoji()} Настройка босса доступна только в ЛС.", parse_mode="HTML")
         return
 
     await state.set_state(BossEditorFSM.choosing_action)
@@ -252,7 +252,7 @@ async def kill_boss(message: Message, container: Container):
 
     state = await boss_service.get_state()
     if not state or state.get("is_dead") or state.get("is_expired"):
-        await message.answer("⚠️ Активного босса нет.")
+        await message.answer(f"{Visuals.random_warning_emoji()} Активного босса нет.", parse_mode="HTML")
         return
 
     await boss_service.stop_boss()

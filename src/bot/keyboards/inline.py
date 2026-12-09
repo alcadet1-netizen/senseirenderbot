@@ -5,8 +5,9 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.filters.callback_data import CallbackData
+import random
 import urllib.parse
-from src.core.constants import PLAYER_GUIDE_URL
+from src.core.constants import FIRE_EMOJI_IDS, PLAYER_GUIDE_URL
 
 
 class MenuCb(CallbackData, prefix="menu"):
@@ -120,7 +121,8 @@ def get_top_keyboard(user_id: int) -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(text="💬 Сообщения", callback_data=MenuCb(action="top_messages", user_id=user_id).pack()),
-                InlineKeyboardButton(text="🔥 Страйк", callback_data=MenuCb(action="top_streak", user_id=user_id).pack()),
+                InlineKeyboardButton(text="🔥 Страйк", callback_data=MenuCb(action="top_streak", user_id=user_id).pack(),
+                                     icon_custom_emoji_id=random.choice(FIRE_EMOJI_IDS)),
             ],
             [
                 InlineKeyboardButton(text="🎫 Билеты", callback_data=MenuCb(action="top_tickets", user_id=user_id).pack()),

@@ -45,7 +45,7 @@ async def cmd_trade(message: Message, command: CommandObject, container: Contain
     mention = f"@{username}" if username else f"<b>{html.escape(message.from_user.full_name)}</b>"
 
     if message.chat.type != ChatType.PRIVATE:
-        await message.answer(f"{mention}\n\n⚠️ Трейдинг доступен только в личных сообщениях боту.", parse_mode="HTML")
+        await message.answer(f"{mention}\n\n{Visuals.random_warning_emoji()} Трейдинг доступен только в личных сообщениях боту.", parse_mode="HTML")
         try:
             await message.delete()
         except Exception:

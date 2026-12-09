@@ -126,7 +126,7 @@ async def grant_midnight_gift(container, state: dict, user_id: int, hit_count: i
     battle = _battle_id(state)
     freeze = BOSSNY_FREEZE_SECONDS
     header = ("🕛 <b>БОЙ КУРАНТОВ — С НОВЫМ ГОДОМ!</b>\n"
-              f"❄️ Дед Хэшблейд скован праздничным волшебством: урон ×2 на {freeze} с!")
+              f"{Visuals.random_cold_emoji()} Дед Хэшблейд скован праздничным волшебством: урон ×2 на {freeze} с!")
     request_id = f"bossny:{battle}:{user_id}:{hit_count}:midnight"
     try:
         await _grant_chests(container, user_id, BOSSNY_MIDNIGHT_CHESTS, request_id)
@@ -245,8 +245,8 @@ async def _expire_gift_later(bot, container, gift_id: str, lifetime: int) -> Non
         return
     try:
         await bot.edit_message_text(
-            EXPIRED_TEXT, chat_id=doc["chat_id"], message_id=doc["message_id"],
-            reply_markup=None)
+            Visuals.premiumize(EXPIRED_TEXT), chat_id=doc["chat_id"],
+            message_id=doc["message_id"], reply_markup=None, parse_mode="HTML")
     except Exception:
         logger.debug("Gift expiry edit failed gift=%s", gift_id, exc_info=True)
 

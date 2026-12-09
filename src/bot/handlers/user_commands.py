@@ -419,7 +419,7 @@ async def cmd_help(message: Message):
     is_private = message.chat.type == "private"
 
     if is_private and not is_admin:
-        await message.answer("⚠️ Эта команда доступна только в групповых чатах.", parse_mode="HTML")
+        await message.answer(f"{Visuals.random_warning_emoji()} Эта команда доступна только в групповых чатах.", parse_mode="HTML")
         return
 
     mention = get_mention(message.from_user)

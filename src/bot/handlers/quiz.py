@@ -132,7 +132,7 @@ async def cmd_start_quiz(
     
     started = await service.start_quiz(chat_id)
     if not started:
-        await message.answer("⚠️ Викторина уже запущена в этом чате!")
+        await message.answer(f"{Visuals.random_warning_emoji()} Викторина уже запущена в этом чате!", parse_mode="HTML")
         return
     
     w = Visuals.FRAME_W_MENU

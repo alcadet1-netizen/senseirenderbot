@@ -9,6 +9,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from src.core.container import Container
 from src.core.constants import BOSSES
+from src.core.visuals import Visuals
 from src.bot.presenters.boss_presenter import BossPresenter
 
 from src.bot.filters.admin import AdminFilter
@@ -117,7 +118,7 @@ async def show_editor(message: Message, container: Container, state: FSMContext)
         target_chat_id = data.get("target_chat_id") or allowed_chats[0]
         text += f"💬 Чат для запуска: {target_chat_id}\n"
     else:
-        text += f"⚠️ Чат не настроен! Добавьте ALLOWED_CHATS в .env\n"
+        text += f"{Visuals.random_warning_emoji()} Чат не настроен! Добавьте ALLOWED_CHATS в .env\n"
     text += "\n"
 
     await message.answer(
@@ -183,7 +184,7 @@ async def on_reward_set(message: Message, container: Container, state: FSMContex
         await message.answer(f"✅ Диапазон награды установлен: {min_val} - {max_val} GRAM")
 
     except (ValueError, TypeError):
-        await message.answer("⚠️ Неверный формат. Введите два числа через пробел.")
+        await message.answer(f"{Visuals.random_warning_emoji()} Неверный формат. Введите два числа через пробел.", parse_mode="HTML")
 
     await state.set_state(BossEditorFSM.choosing_action)
     await show_editor(message, container, state)
@@ -206,7 +207,7 @@ async def on_ton_chance_set(message: Message, container: Container, state: FSMCo
         await message.answer(f"✅ Шанс выпадения GRAM установлен: {val * 100:.1f}%")
 
     except (ValueError, TypeError):
-        await message.answer("⚠️ Неверный формат. Введите число от 0.0 до 1.0")
+        await message.answer(f"{Visuals.random_warning_emoji()} Неверный формат. Введите число от 0.0 до 1.0", parse_mode="HTML")
 
     await state.set_state(BossEditorFSM.choosing_action)
     await show_editor(message, container, state)
@@ -321,7 +322,7 @@ async def on_duration_input(message: Message, container: Container, state: FSMCo
     try:
         duration = int(message.text.strip())
         if duration < 0:
-            await message.answer("⚠️ Продолжительность не может быть отрицательной")
+            await message.answer(f"{Visuals.random_warning_emoji()} Продолжительность не может быть отрицательной", parse_mode="HTML")
             return
 
         await state.update_data(duration_hours=duration if duration > 0 else None)
@@ -331,7 +332,7 @@ async def on_duration_input(message: Message, container: Container, state: FSMCo
         duration_text = f"{duration} часов" if duration > 0 else "бесконечно"
         await message.answer(f"✅ Продолжительность установлена: {duration_text}")
     except ValueError:
-        await message.answer("⚠️ Введите корректное число часов")
+        await message.answer(f"{Visuals.random_warning_emoji()} Введите корректное число часов", parse_mode="HTML")
 
 
 # Helper for input duration state

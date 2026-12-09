@@ -43,7 +43,8 @@ async def test_victory_announced_once_with_single_prizes_and_no_extra_bank_debit
     assert 'ВОЛНА ПОКОРЕНА' in text
     assert 'Все участники награждены' in text
     assert '2,250' in text  # 900 + 600 + 450 + 300, even with identical names
-    assert '<tg-emoji' not in text and '\ufffd' not in text
+    assert '\ufffd' not in text
+    assert '<tg-emoji emoji-id="' in text and '>🔥</tg-emoji>' in text
     assert '&lt;A&amp;B&gt;' in text
     rewards = {c.kwargs['user_id']: c.kwargs['coins']
                for c in container.economy_service.process_game_win.call_args_list}
@@ -185,13 +186,17 @@ async def test_command_launches_state_and_worker():
     assert not w._starting_waves
 
 
-def test_epic_finales_use_standard_emoji_and_keep_reward_rules_clear():
+def test_epic_finales_use_premium_emoji_with_plain_fallback():
     victory = w._build_victory_message(100, 100, {1}, Counter({'<Ronin>': 100}), 3, 300)
     timeout = w._build_timeout_message(50, 100, {1}, Counter({'<Ronin>': 50}))
     for text in (victory, timeout):
         assert 'ЦУНАМИ СЕНСЕЯ: ФИНАЛ' in text
-        assert '<tg-emoji' not in text
         assert '\ufffd' not in text
+    # У победы есть серия (streak 3) — премиум-огонь с фолбэком 🔥;
+    # в таймауте серии нет — премиум добавится при отправке (premiumize).
+    assert '>🔥</tg-emoji>' in victory
+    assert '🔥' in timeout
+    for text in (victory, timeout):
         assert '&lt;Ronin&gt;' in text
         assert 'обычные награды восстановлены' in text
         assert len(text) < 4096
