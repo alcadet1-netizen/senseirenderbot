@@ -1,7 +1,9 @@
 """
 MongoDB client wrapper using Motor.
 """
-from typing import Optional
+from collections import deque
+from time import perf_counter
+from typing import Deque, Optional
 from urllib.parse import parse_qs, urlsplit
 from motor.motor_asyncio import AsyncIOMotorClient, AsyncIOMotorDatabase
 
@@ -14,6 +16,26 @@ class MongoClient:
     def __init__(self):
         self._client: Optional[AsyncIOMotorClient] = None
         self._db: Optional[AsyncIOMotorDatabase] = None
+        self._ping_latencies: Deque[float] = deque(maxlen=100)
+
+    async def measure_ping(self) -> float:
+        """One ping round-trip in seconds; kept in a small rolling window."""
+        started = perf_counter()
+        await self._db.command("ping")
+        latency = perf_counter() - started
+        self._ping_latencies.append(latency)
+        return latency
+
+    def ping_stats(self) -> dict:
+        """p50/p95/max over the recent pings (for /health/mongo)."""
+        values = sorted(self._ping_latencies)
+        if not values:
+            return {'samples': 0}
+        def pct(p):
+            idx = max(0, min(len(values) - 1, round(p / 100 * (len(values) - 1))))
+            return round(values[idx] * 1000, 2)
+        return {'samples': len(values), 'p50_ms': pct(50), 'p95_ms': pct(95),
+                'max_ms': round(values[-1] * 1000, 2)}
 
     async def connect(self):
         """Connect to MongoDB."""

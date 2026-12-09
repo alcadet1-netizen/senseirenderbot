@@ -10,6 +10,7 @@ import aiohttp
 from aiogram import Bot
 
 from src.core.config import Settings
+from src.core.telegram_outgoing import send_with_backoff
 from src.core.providers import AIProviderFactory
 
 logger = logging.getLogger(__name__)
@@ -509,7 +510,7 @@ class DigestService:
             chat_log = self.format_for_llm(chat_id, len(messages) or 1)
             stats, topics = self.get_stats(chat_id), self.get_topics(chat_id)
             title = '📰 Вестник чата' if vestnik else '🗞 Сводка чата'
-            status_msg = await bot.send_message(chat_id, title + '\nСенсей собирает главные темы.', parse_mode=None)
+            status_msg = await send_with_backoff(bot.send_message, chat_id, title + '\nСенсей собирает главные темы.', parse_mode=None)
             await bot.send_chat_action(chat_id, 'typing')
             generate = self.generate_vestnik if vestnik else self.generate_digest
             text = await generate(chat_id, chat_log, stats, topics, len(messages))
@@ -520,7 +521,7 @@ class DigestService:
         except Exception as exc:
             logger.warning('Digest publication failed: %s', type(exc).__name__)
             try:
-                await bot.send_message(chat_id, 'Выпуск не завершён. Попробуйте позже через /senseivesti.', parse_mode=None)
+                await send_with_backoff(bot.send_message, chat_id, 'Выпуск не завершён. Попробуйте позже через /senseivesti.', parse_mode=None)
             except Exception as send_error:
                 logger.warning('Digest notice failed: %s', type(send_error).__name__)
         finally:
@@ -540,7 +541,7 @@ class DigestService:
             chunk = text[:end]
             entities = Visuals.diamond_entities(chunk)
             extra = {"entities": entities} if entities else {}
-            await bot.send_message(chat_id, chunk, parse_mode=None, **extra)
+            await send_with_backoff(bot.send_message, chat_id, chunk, parse_mode=None, **extra)
             text = text[end:]
             if text:
                 await asyncio.sleep(0.5)

@@ -10,6 +10,22 @@ from src.core.config import settings
 from src.core.constants import TOTAL_EMISSION_CAP
 from src.services.emission_service import EmissionService
 from src.services.emission_watch import _amount, correction_reserve
+
+
+def fold_archive_rows(by_type: dict, archive_rows) -> dict:
+    """Merge transaction_archives aggregates into live per-type totals.
+
+    ``archive_rows`` carry {'_id': tx_type, 'count': n, 'total_amount': x}
+    (the same shape the live transactions pipeline produces).
+    """
+    merged = {key: dict(value) for key, value in by_type.items()}
+    for row in archive_rows or []:
+        key = row.get('_id') or 'unknown'
+        entry = merged.setdefault(key, {'count': 0, 'total_amount': 0.0})
+        entry['count'] = int(entry.get('count', 0) or 0) + int(row.get('count', 0) or 0)
+        entry['total_amount'] = float(entry.get('total_amount', 0.0) or 0.0) + \
+            float(row.get('total_amount', 0.0) or 0.0)
+    return merged
 from src.services.bank_ledger import BankLedger
 from src.services.referral_economy import transaction
 from src.infra.mongo.client import MongoClient
@@ -63,6 +79,17 @@ class StatsService:
                 # Never present a database error as a real zero balance.
                 raise
 
+    async def _fold_transaction_archives(self, by_type: dict, session) -> dict:
+        """Merge per-day archive summaries so totals stay all-time."""
+        try:
+            rows = await self.db.transaction_archives.aggregate(
+                [{'$group': {'_id': '$tx_type', 'count': {'$sum': '$count'},
+                             'total_amount': {'$sum': '$coins_sum'}}}],
+                session=session).to_list(length=None)
+        except Exception:
+            rows = []
+        return fold_archive_rows(by_type, rows)
+
     async def _read_admin_stats(self, session) -> dict:
         """Read all component balances from one MongoDB snapshot."""
         users = await self.users.aggregate([{'$group': {
@@ -110,6 +137,9 @@ class StatsService:
             'total_amount': {'$sum': '$coins_change'}}}], session=session).to_list(length=None)
         by_type = {row['_id'] or 'unknown': {
             'count': row['count'], 'total_amount': row['total_amount']} for row in rows}
+        # Old rows live in transaction_archives (free-tier ledger bounds);
+        # folding them back keeps these totals all-time.
+        by_type = await self._fold_transaction_archives(by_type, session)
         confiscated = abs(min(0.0, _to_float(
             by_type.get('ban_confiscation', {}).get('total_amount'), 0.0)))
         burned_value = _amount(bank.get('burned'))
