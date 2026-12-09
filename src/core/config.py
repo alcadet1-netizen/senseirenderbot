@@ -38,6 +38,10 @@ class Settings(BaseSettings):
         alias="MONGO_URI",
     )
     mongo_db: str = Field(default="", alias="MONGO_DB")
+    # Free shared Mongo tiers (M0-класс) bill per open connection and cap
+    # them hard; a single-process bot does not need motor's 100-connection
+    # default. Override in the URI (maxPoolSize=...) to take back control.
+    mongo_max_pool_size: int = Field(default=25, ge=1, alias="MONGO_MAX_POOL_SIZE")
 
     # Channel comment campaigns: opt-in, numeric IDs resolved/pinned at startup.
     comment_campaigns_enabled: bool = Field(default=False, alias='COMMENT_CAMPAIGNS_ENABLED')
