@@ -7,6 +7,19 @@ from src.services.boss_reward_service import award_boss_gram
 from src.core.constants import BOSSES
 
 
+@pytest.fixture(autouse=True)
+def plain_boss_emojis():
+    """Детерминизм: премиум-эмодзи подменяются обычными ⚔️/🎁.
+
+    Интеграция настоящих tg-emoji покрыта в test_boss_premium_emoji.py.
+    """
+    with patch('src.core.visuals.Visuals.random_boss_attack_emoji',
+               return_value='⚔️'), \
+         patch('src.core.visuals.Visuals.random_gift_emoji',
+               return_value='🎁'):
+        yield
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('status,allowed',[('administrator',True),('creator',True),('member',False)])
 async def test_chat_admin_launches_random_boss_for_one_hour(status,allowed):
