@@ -48,3 +48,4 @@ __pycache__/
 /var/
 *.sqlite3-wal
 *.sqlite3-shm
+package-lock.json
