@@ -529,12 +529,10 @@ async def claim_bossny_gift(callback: CallbackQuery, container: Container):
         return
     await safe_answer(callback, alert, show_alert=True)
     if status == "claimed" and doc:
-        from src.core.visuals import Visuals
-        name = Visuals.escape(doc.get("claimed_name") or "игрок")
-        from src.services.bossny_service import CLAIMED_TEXT
+        from src.services.bossny_service import CLAIMED_TEXT, claimer_mention_html
         try:
             await callback.bot.edit_message_text(
-                CLAIMED_TEXT.format(name=name),
+                CLAIMED_TEXT.format(mention=claimer_mention_html(doc)),
                 chat_id=doc["chat_id"], message_id=doc["message_id"],
                 reply_markup=None)
         except Exception:
