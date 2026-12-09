@@ -1,4 +1,8 @@
 // Focused event/render test; no browser or network required.
+// Circle crediting semantics follow 013d43d ("bound circle energy"): the first
+// completed circle enqueues one request and starts a min-interval cooldown;
+// winding completed inside the cooldown is deliberately discarded, and a new
+// orbit counts again only after the cooldown and once the queue has drained.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const source = fs.readFileSync('src/web/dojo/miner.js', 'utf8');
@@ -6,7 +10,7 @@ const start = source.indexOf('  function setupMagicTrail() {');
 const end = source.indexOf('\n  let ambientSeeded', start);
 assert.ok(start >= 0 && end > start);
 
-function harness(pointerEvents = true) {
+function harness(pointerEvents = true, apiImpl = null) {
   const stageEvents = {}, windowEvents = {}, frames = new Map(), clears = [];
   let frameId = 0, ids = 0, rectReads = 0, strokes = 0, apiCalls = 0, resizes = 0;
   let appWidth = 400, forced = false, circleEnergy = 0;
@@ -28,7 +32,7 @@ function harness(pointerEvents = true) {
   const cancelAnimationFrame = id => frames.delete(id);
   const crypto = {randomUUID() { return `circle-${++ids}`; }};
   const model = {phase: 'mining', circle_available: true, started_at: 1000, server_now: 1000};
-  const api = () => { apiCalls++; return new Promise(() => {}); };
+  const api = (...args) => { apiCalls++; return apiImpl ? apiImpl(...args) : new Promise(() => {}); };
   const fn = new Function('$', 'stageEl', 'app', 'document', 'window', 'motionQuery', 'motionReduced',
     'requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'crypto', 'api', 'seedAmbient',
     'model', 'activeTab', 'initData', 'energyValue', 'circleEnergyValue', 'energyMax', 'rnd', 'showToast', 'apply', 'tick', 'coin', 'pending',
@@ -51,71 +55,89 @@ function points(turns) {
   }
   return result;
 }
-const h = harness();
-assert.equal(h.canvas.width, 800);
-h.stageEvents.pointerdown({pointerId: 1, pointerType: 'touch', target, clientX: 220, clientY: 150});
-const before = h.rectReads;
-h.windowEvents.pointermove({pointerId: 1, getCoalescedEvents: () => points(2)});
-assert.equal(h.ids, 2, 'both fast uneven circles must be counted');
-assert.equal(h.apiCalls, 1, 'requests remain serialized');
-assert.equal(h.rectReads, before, 'coalesced samples must not trigger layout reads');
-const draw = [...h.frames.values()][0]; draw(150);
-assert.ok(h.strokes > 0 && h.strokes <= 18, `unexpected stroke count: ${h.strokes}`);
-[...h.frames.values()].at(-1)(200);
-assert.ok(h.clears.some(([, , w, height]) => w > 0 && height > 0 && w < 400 && height < 800));
-const oldResizes = h.resizes;
-h.setWidth(420); h.windowEvents.resize(); h.windowEvents.resize();
-assert.equal(h.resizes, oldResizes, 'viewport changes must not clear a canvas during a gesture');
-h.windowEvents.pointerup({pointerId: 1, clientX: 220, clientY: 150});
-assert.equal(h.canvas.width, 840, 'deferred resize is applied after release');
-const afterResize = h.resizes; h.windowEvents.resize();
-assert.equal(h.resizes, afterResize, 'unchanged size must not clear the canvas');
-h.motionQuery.matches = true;
-h.stageEvents.pointerdown({pointerId: 2, pointerType: 'touch', target, clientX: 220, clientY: 150});
-h.windowEvents.pointermove({pointerId: 2, getCoalescedEvents: () => points(-1)});
-h.windowEvents.pointerup({pointerId: 2, clientX: 220, clientY: 150});
-assert.equal(h.ids, 3, 'reduced motion must still count a reverse orbit');
-// Explicit opt-in re-enables the visible trail even when the OS reduces motion.
-h.forceMotion(true);
-const previousStrokes = h.strokes;
-h.stageEvents.pointerdown({pointerId: 3, pointerType: 'touch', target, clientX: 220, clientY: 150});
-h.windowEvents.pointermove({pointerId: 3, clientX: 225, clientY: 165, getCoalescedEvents() { throw Error('unsupported'); }});
-for (const callback of [...h.frames.values()]) callback(150);
-assert.ok(h.strokes > previousStrokes, 'manual motion opt-in and coalesced-event fallback must draw');
-h.windowEvents.pointerup({pointerId: 3, clientX: 225, clientY: 165});
-// A normal interactive control must remain clickable rather than starting a trail.
-const controls = harness(false);
-let controlPrevented = false;
-controls.stageEvents.touchstart({target: {closest: () => ({disabled: false})}, cancelable: true,
-  preventDefault() { controlPrevented = true; }, changedTouches: [{identifier: 1, clientX: 200, clientY: 150}]});
-assert.equal(controlPrevented, false, 'touch fallback must not hijack active controls');
-assert.equal(controls.frames.size, 0);
-// A WebView without Pointer Events must still draw and recognize circles.
-const legacy = harness(false);
-let prevented = 0;
-const touchEvent = (x, y) => ({target, cancelable: true, preventDefault() { prevented++; },
-  changedTouches: [{identifier: 9, clientX: x, clientY: y}]});
-legacy.stageEvents.touchstart(touchEvent(220, 150));
-for (const p of points(1)) legacy.windowEvents.touchmove(touchEvent(p.clientX, p.clientY));
-legacy.windowEvents.touchend(touchEvent(220, 150));
-assert.equal(legacy.ids, 1, 'touch fallback must count an orbit');
-assert.ok(prevented > 0 && legacy.frames.size > 0, 'touch fallback must draw and suppress page scrolling');
-console.log('Trail: pointer, touch fallback, fast circles, resize and batched drawing passed.');
+(async () => {
+  // Controllable clock and a queue-draining api so the min-interval and the
+  // serialized sender can be observed deterministically.
+  const realNow = Date.now;
+  let fakeNow = 1_700_000_000_000;
+  let releaseFirstCircle = null;
+  const success = {phase: 'mining', started_at: 1000, server_now: 1000, circle: {added: 0}};
+  try {
+    Date.now = () => fakeNow;
+    const apiImpl = () => new Promise(resolve => { releaseFirstCircle = resolve; });
+    const h = harness(true, apiImpl);
+    assert.equal(h.canvas.width, 800);
+    h.stageEvents.pointerdown({pointerId: 1, pointerType: 'touch', target, clientX: 220, clientY: 150});
+    const before = h.rectReads;
+    h.windowEvents.pointermove({pointerId: 1, getCoalescedEvents: () => points(2)});
+    assert.equal(h.ids, 1, 'the first fast uneven circle is counted');
+    assert.equal(h.apiCalls, 1, 'requests remain serialized');
+    assert.equal(h.rectReads, before, 'coalesced samples must not trigger layout reads');
+    const draw = [...h.frames.values()][0]; draw(150);
+    assert.ok(h.strokes > 0 && h.strokes <= 18, `unexpected stroke count: ${h.strokes}`);
+    [...h.frames.values()].at(-1)(200);
+    assert.ok(h.clears.some(([, , w, height]) => w > 0 && height > 0 && w < 400 && height < 800));
+    const oldResizes = h.resizes;
+    h.setWidth(420); h.windowEvents.resize(); h.windowEvents.resize();
+    assert.equal(h.resizes, oldResizes, 'viewport changes must not clear a canvas during a gesture');
+    h.windowEvents.pointerup({pointerId: 1, clientX: 220, clientY: 150});
+    assert.equal(h.canvas.width, 840, 'deferred resize is applied after release');
+    const afterResize = h.resizes; h.windowEvents.resize();
+    assert.equal(h.resizes, afterResize, 'unchanged size must not clear the canvas');
+    // Drain the first request, then cross the min-interval cooldown.
+    releaseFirstCircle(success);
+    await new Promise(resolve => setImmediate(resolve));
+    fakeNow += 2_000 + 500;
+    h.motionQuery.matches = true;
+    h.stageEvents.pointerdown({pointerId: 2, pointerType: 'touch', target, clientX: 220, clientY: 150});
+    h.windowEvents.pointermove({pointerId: 2, getCoalescedEvents: () => points(-1)});
+    assert.equal(h.ids, 2, 'reduced motion still counts a reverse orbit after the cooldown');
+    assert.equal(h.apiCalls, 2, 'the post-cooldown orbit is sent');
+    h.windowEvents.pointerup({pointerId: 2, clientX: 220, clientY: 150});
+    // Explicit opt-in re-enables the visible trail even when the OS reduces motion.
+    const previousStrokes = h.strokes;
+    h.stageEvents.pointerdown({pointerId: 3, pointerType: 'touch', target, clientX: 220, clientY: 150});
+    h.windowEvents.pointermove({pointerId: 3, clientX: 225, clientY: 165, getCoalescedEvents() { throw Error('unsupported'); }});
+    for (const callback of [...h.frames.values()]) callback(150);
+    assert.ok(h.strokes > previousStrokes, 'manual motion opt-in and coalesced-event fallback must draw');
+    h.windowEvents.pointerup({pointerId: 3, clientX: 225, clientY: 165});
+  } finally {
+    Date.now = realNow;
+  }
+  // A normal interactive control must remain clickable rather than starting a trail.
+  const controls = harness(false);
+  let controlPrevented = false;
+  controls.stageEvents.touchstart({target: {closest: () => ({disabled: false})}, cancelable: true,
+    preventDefault() { controlPrevented = true; }, changedTouches: [{identifier: 1, clientX: 200, clientY: 150}]});
+  assert.equal(controlPrevented, false, 'touch fallback must not hijack active controls');
+  assert.equal(controls.frames.size, 0);
+  // A WebView without Pointer Events must still draw and recognize circles.
+  const legacy = harness(false);
+  let prevented = 0;
+  const touchEvent = (x, y) => ({target, cancelable: true, preventDefault() { prevented++; },
+    changedTouches: [{identifier: 9, clientX: x, clientY: y}]});
+  legacy.stageEvents.touchstart(touchEvent(220, 150));
+  for (const p of points(1)) legacy.windowEvents.touchmove(touchEvent(p.clientX, p.clientY));
+  legacy.windowEvents.touchend(touchEvent(220, 150));
+  assert.equal(legacy.ids, 1, 'touch fallback must count an orbit');
+  assert.ok(prevented > 0 && legacy.frames.size > 0, 'touch fallback must draw and suppress page scrolling');
 
-// The visual trail remains active even when other motion effects are disabled.
-const disabled = harness();
-disabled.motionQuery.matches = true;
-disabled.stageEvents.pointerdown({pointerId: 41, pointerType: 'touch', target, clientX: 220, clientY: 150});
-disabled.windowEvents.pointermove({pointerId: 41, getCoalescedEvents: () => points(1)});
-for (const callback of [...disabled.frames.values()]) callback(150);
-assert.ok(disabled.strokes > 0, 'trail must remain visible when effects are off');
-assert.equal(disabled.ids, 1, 'circles still work with effects off');
-disabled.windowEvents.pointerup({pointerId: 41, clientX: 220, clientY: 150});
+  // The visual trail remains active even when other motion effects are disabled.
+  const disabled = harness();
+  disabled.motionQuery.matches = true;
+  disabled.stageEvents.pointerdown({pointerId: 41, pointerType: 'touch', target, clientX: 220, clientY: 150});
+  disabled.windowEvents.pointermove({pointerId: 41, getCoalescedEvents: () => points(1)});
+  for (const callback of [...disabled.frames.values()]) callback(150);
+  assert.ok(disabled.strokes > 0, 'trail must remain visible when effects are off');
+  assert.equal(disabled.ids, 1, 'circles still work with effects off');
+  disabled.windowEvents.pointerup({pointerId: 41, clientX: 220, clientY: 150});
 
-for (const [energy, expected] of [[120, 0], [100, 0], [99.5, 1], [1, 1], [0, 1]]) {
-  const current = harness(); current.setEnergy(energy);
-  current.stageEvents.pointerdown({pointerId: 1, pointerType: 'touch', target, clientX: 220, clientY: 150});
-  current.windowEvents.pointermove({pointerId: 1, getCoalescedEvents: () => points(1)});
-  current.windowEvents.pointerup({pointerId: 1, clientX: 220, clientY: 150});
-  assert.equal(current.ids, expected, `circle eligibility at ${energy} energy`);
-}
+  for (const [energy, expected] of [[120, 0], [100, 0], [99.5, 1], [1, 1], [0, 1]]) {
+    const current = harness(); current.setEnergy(energy);
+    current.stageEvents.pointerdown({pointerId: 1, pointerType: 'touch', target, clientX: 220, clientY: 150});
+    current.windowEvents.pointermove({pointerId: 1, getCoalescedEvents: () => points(1)});
+    current.windowEvents.pointerup({pointerId: 1, clientX: 220, clientY: 150});
+    assert.equal(current.ids, expected, `circle eligibility at ${energy} energy`);
+  }
+  console.log('Trail: pointer, touch fallback, min-interval circles, resize and batched drawing passed.');
+})().catch(error => { console.error(error); process.exit(1); });
