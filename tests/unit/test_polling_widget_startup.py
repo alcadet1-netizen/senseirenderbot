@@ -29,18 +29,44 @@ async def test_polling_starts_without_waiting_for_widget_connection():
 
 
 @pytest.mark.asyncio
-async def test_failed_widget_startup_cancels_polling():
-    stopped = asyncio.Event()
+async def test_failed_widget_startup_keeps_polling_alive():
+    """Cold free-tier rebuild may fail: widgets are optional, the game is not.
+
+    Regression: a slow telethon bootstrap once killed polling via fail-fast
+    and Render went into a restart loop. Widget failure must be logged and
+    swallowed; polling finishes normally.
+    """
+    result = {}
+
     async def polling():
+        await asyncio.sleep(0)
+        result['polling_completed'] = True
+
+    async def widgets():
+        await asyncio.sleep(0)
+        raise RuntimeError('widget bootstrap timed out')
+
+    await asyncio.wait_for(run_with_widget_startup(polling, widgets), 2)
+    assert result.get('polling_completed') is True
+
+
+@pytest.mark.asyncio
+async def test_failed_polling_still_propagates_and_cancels_widgets():
+    """Polling is the critical path: its failure stays fatal (fail-fast)."""
+    stopped = asyncio.Event()
+
+    async def polling():
+        await asyncio.sleep(0)
+        raise RuntimeError('polling lost connection')
+
+    async def widgets():
         try:
             await asyncio.Event().wait()
         finally:
             stopped.set()
-    async def widgets():
-        await asyncio.sleep(0)
-        raise RuntimeError('widget startup failed')
-    with pytest.raises(RuntimeError, match='widget startup failed'):
-        await run_with_widget_startup(polling, widgets)
+
+    with pytest.raises(RuntimeError, match='polling lost connection'):
+        await asyncio.wait_for(run_with_widget_startup(polling, widgets), 2)
     assert stopped.is_set()
 
 
