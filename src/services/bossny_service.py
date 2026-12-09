@@ -18,6 +18,7 @@ from src.core.visuals import Visuals
 
 from src.core.constants import (
     BOSSNY_CHEST_CHANCE,
+    GIFT_EMOJI_IDS,
     BOSSNY_CHEST_MAX,
     BOSSNY_COIN_CHANCE,
     BOSSNY_COIN_MAX,
@@ -108,7 +109,7 @@ async def apply_hit_extras(container, state: dict, user_id: int, hit_count: int)
         request_id = f"bossny:{battle}:{user_id}:{hit_count}:chest"
         try:
             await _grant_chests(container, user_id, amount, request_id)
-            lines.append(f"🎁 {random.choice(GIFT_PHRASES)} "
+            lines.append(f"{Visuals.random_gift_emoji()} {random.choice(GIFT_PHRASES)} "
                          f"+{amount} {chest_word(amount)} в CHANCE!")
         except GameError as exc:
             logger.warning("bossny chest gift skipped user=%s: %s", user_id, exc)
@@ -145,7 +146,7 @@ GIFT_TEXT = (
     f"⏳ {BOSSNY_GIFT_LIFETIME} секунд — потом подарок уплывёт."
 )
 GIFT_BUTTON_TEXT = "🎁 Забрать подарок"
-CLAIMED_TEXT = "🎁 Подарок забрал {mention}!"
+CLAIMED_TEXT = "{emoji} Подарок забрал {mention}!"
 EXPIRED_TEXT = "❄️ Подарок уплыл — никто не успел."
 CLAIM_CALLBACK_PREFIX = "bossny_gift:"
 
@@ -191,16 +192,16 @@ async def _grant_gift_prize(container, user_id: int, prize: tuple, request_id: s
         value, kind = 1, "chest"  # билет не вышел — сундук вместо билета
     if kind == "chest":
         await _grant_chests(container, user_id, value, request_id)
-        return f"🎁 В подарке было {value} {chest_word(value)} в CHANCE!"
+        return f"{Visuals.random_gift_emoji()} В подарке было {value} {chest_word(value)} в CHANCE!"
     # katana: растит только настоящую катану; без неё — сундук-замена.
     db = container.mongo_client.database
     updated = await db.users.update_one(
         {"id": user_id, "has_katana": True},
         {"$inc": {"katana_length": value}})
     if updated.matched_count == 1:
-        return f"⚔️ Катана подросла: +{value} см!"
+        return f"{Visuals.random_boss_attack_emoji()} Катана подросла: +{value} см!"
     await _grant_chests(container, user_id, 1, request_id)
-    return "🎁 Катаны не нашлось, Дед оставил 1 сундук в CHANCE!"
+    return f"{Visuals.random_gift_emoji()} Катаны не нашлось, Дед оставил 1 сундук в CHANCE!"
 
 
 async def spawn_gift(bot, container, chat_id: int, state: dict,
@@ -214,9 +215,12 @@ async def spawn_gift(bot, container, chat_id: int, state: dict,
     battle = _battle_id(state)
     gift_id = f"{battle}:{uuid.uuid4().hex[:8]}"
     from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    # Премиум-иконка на кнопке (паттерн banzai); обычный 🎁 остаётся
+    # в тексте как фолбэк, если иконка не отрисуется.
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text=GIFT_BUTTON_TEXT,
-                             callback_data=CLAIM_CALLBACK_PREFIX + gift_id)
+                             callback_data=CLAIM_CALLBACK_PREFIX + gift_id,
+                             icon_custom_emoji_id=random.choice(GIFT_EMOJI_IDS))
     ]])
     msg = await bot.send_message(chat_id, GIFT_TEXT, parse_mode="HTML",
                                  reply_markup=keyboard)

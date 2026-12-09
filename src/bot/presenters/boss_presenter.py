@@ -2,7 +2,15 @@
 import html
 import time
 from datetime import datetime, timezone
-from src.core.constants import BOSSES, BOSSNY_CHIME_STEPS, BOSS_COOLDOWN_MINUTES, DIAMOND_EMOJI
+from src.core.constants import (
+    BOSSES,
+    BOSSNY_CHIME_STEPS,
+    BOSS_ATTACK_EMOJI_IDS,
+    BOSS_COOLDOWN_MINUTES,
+    DIAMOND_EMOJI,
+    GIFT_EMOJI_IDS,
+)
+from src.core.visuals import Visuals
 
 
 def clean(value, limit=32):
@@ -13,6 +21,15 @@ class BossPresenter:
     @classmethod
     def render_boss_caption(cls, state, last_action=None, boss_phrase=None):
         config = BOSSES.get(state['boss_id'], {})
+        # Эмодзи карточки стабильны в пределах боя (см. premium_emoji_for):
+        # рандом на каждый рендер ломал дедуп caption в refresh_boss.
+        battle_seed = str(state.get('battle_id') or state.get('start_time') or 'boss')
+
+        def attack_emoji(kind):
+            return Visuals.premium_emoji_for(BOSS_ATTACK_EMOJI_IDS, '⚔️', f'{battle_seed}:{kind}')
+
+        def gift_emoji(kind):
+            return Visuals.premium_emoji_for(GIFT_EMOJI_IDS, '🎁', f'{battle_seed}:{kind}')
         name = clean(config.get('name', 'Босс'), 48).replace('💎', DIAMOND_EMOJI)
         hits = state.get('hits') or {}
         lines = [f'👹 <b>{name}</b>']
@@ -45,7 +62,7 @@ class BossPresenter:
                 lines += [f'🕛 Куранты: <b>{chimes}/{BOSSNY_CHIME_STEPS}</b> · '
                           'каждый удар — скрип стрелок']
             if state.get('combo_count', 0) > 1:
-                lines += [f'⚔️ Серия: {int(state["combo_count"])}']
+                lines += [f'{attack_emoji("combo")} Серия: {int(state["combo_count"])}']
             if state.get('deadline'):
                 end = datetime.fromtimestamp(state['deadline'], timezone.utc).strftime('%d.%m %H:%M:%S UTC')
                 lines += [f'⏳ Завершение: <b>{end}</b>']
@@ -62,7 +79,7 @@ class BossPresenter:
             lines += [f'⏱ Длительность: {duration//60} мин. {duration%60} с']
         if state.get('settlement_kind') == 'win' and state.get('battle_log'):
             last = state['battle_log'][-1]
-            lines += [f'⚔️ Последний удар: {clean(last.get("name"), 24)}']
+            lines += [f'{attack_emoji("lasthit")} Последний удар: {clean(last.get("name"), 24)}']
         if settlement:
             if settlement['kind'] == 'win':
                 lines += [f'💰 Выдано из банка: <b>{settlement["total"]:,.2f} Coin</b> · получателей: {settlement["count"]}']
@@ -72,14 +89,14 @@ class BossPresenter:
             lines += ['⏳ Расчёт монет ожидает подтверждения.']
         if not state.get('is_dead') and not state.get('is_expired'):
             reward = config.get('coins_reward', 0)
-            lines += ['', f'🎁 Фонд победы: {reward:,} Coin из банка',
-                      f'⚔️ Атака · перерыв {BOSS_COOLDOWN_MINUTES} мин. · ⚡ ульта или /ulta',
+            lines += ['', f'{gift_emoji("fund")} Фонд победы: {reward:,} Coin из банка',
+                      f'{attack_emoji("attack")} Атака · перерыв {BOSS_COOLDOWN_MINUTES} мин. · ⚡ ульта или /ulta',
                       'Катана + уровень 5+. GRAM — случайный бонус, не гарантия.',
                       '⚠️ При побеге: −100 Coin с участника.']
             if config.get('seasonal'):
                 lines += ['🎄 Сундуки (1–3) и Coin-бонусы — случайные дары за удар;',
                           f'{BOSSNY_CHIME_STEPS} ударов = бой курантов: урон ×2 + подарок.',
-                          '🎁 Подарок под ёлкой: 30 сек, первый нажавший забирает.']
+                          f'{gift_emoji("cardgift")} Подарок под ёлкой: 30 сек, первый нажавший забирает.']
         if last_action:
             # Public argument is plain text, not trusted HTML.
             lines += [clean(last_action, 64)]

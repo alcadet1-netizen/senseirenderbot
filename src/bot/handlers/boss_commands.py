@@ -427,7 +427,7 @@ async def process_boss_attack(event: CallbackQuery | Message, container: Contain
     if is_ult:
         alert_text = f"⚡ Ульта · {user_mention} · <b>−{actual_dmg} HP</b>"
     else:
-        alert_text = f"⚔️ {user_mention} · <b>−{actual_dmg} HP</b>"
+        alert_text = f"{Visuals.random_boss_attack_emoji()} {user_mention} · <b>−{actual_dmg} HP</b>"
 
     if actual_dmg <= 0:
         alert_text += f"\n💨 {random.choice(BOSS_ZERO_DAMAGE_PHRASES)}"
@@ -529,11 +529,13 @@ async def claim_bossny_gift(callback: CallbackQuery, container: Container):
         return
     await safe_answer(callback, alert, show_alert=True)
     if status == "claimed" and doc:
+        from src.core.visuals import Visuals
         from src.services.bossny_service import CLAIMED_TEXT, claimer_mention_html
         try:
             await callback.bot.edit_message_text(
-                CLAIMED_TEXT.format(mention=claimer_mention_html(doc)),
+                CLAIMED_TEXT.format(emoji=Visuals.random_gift_emoji(),
+                                    mention=claimer_mention_html(doc)),
                 chat_id=doc["chat_id"], message_id=doc["message_id"],
-                reply_markup=None)
+                reply_markup=None, parse_mode="HTML")
         except Exception:
             logger.debug("Gift claim edit failed gift=%s", gift_id, exc_info=True)

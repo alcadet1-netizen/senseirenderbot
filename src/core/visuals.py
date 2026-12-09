@@ -9,8 +9,10 @@ import hashlib
 from typing import List, Dict, Any, Tuple, Sequence, Optional
 
 from src.core.constants import (
+    BOSS_ATTACK_EMOJI_IDS,
     DIAMOND_CUSTOM_EMOJI_ID,
     DIAMOND_EMOJI,
+    GIFT_EMOJI_IDS,
     EXCHANGE_COINS_TO_TICKET,
     EXCHANGE_TICKET_TO_COINS,
     PLAYER_GUIDE_URL,
@@ -398,6 +400,30 @@ class Visuals:
     @staticmethod
     def diamond_raw() -> str:
         return "💎"
+
+    @staticmethod
+    def random_premium_emoji(emoji_ids, fallback: str) -> str:
+        """Случайный премиум-эмодзи; обычный эмодзи — фолбэк внутри tg-emoji."""
+        return f'<tg-emoji emoji-id="{random.choice(emoji_ids)}">{fallback}</tg-emoji>'
+
+    @staticmethod
+    def premium_emoji_for(emoji_ids, fallback: str, seed: str) -> str:
+        """Премиум-эмодзи, стабильный для seed: карточка боя не должна
+        «мигать» между обновлениями (refresh_boss дедуплицирует по caption),
+        но каждый новый бой откатывает другие эмодзи."""
+        digest = hashlib.sha256(seed.encode()).digest()
+        emoji_id = emoji_ids[int.from_bytes(digest[:8], "big") % len(emoji_ids)]
+        return f'<tg-emoji emoji-id="{emoji_id}">{fallback}</tg-emoji>'
+
+    @classmethod
+    def random_boss_attack_emoji(cls) -> str:
+        """⚔️ в уведомлениях боя с боссом -> случайный премиум-эмодзи."""
+        return cls.random_premium_emoji(BOSS_ATTACK_EMOJI_IDS, "⚔️")
+
+    @classmethod
+    def random_gift_emoji(cls) -> str:
+        """🎁 в подарках -> случайный премиум-эмодзи."""
+        return cls.random_premium_emoji(GIFT_EMOJI_IDS, "🎁")
 
     @staticmethod
     def diamond() -> str:
