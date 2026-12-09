@@ -69,15 +69,26 @@ async def on_startup(bot: Bot, container: Container) -> None:
     await container.mongo_client.connect()
     logger.info("✅ MongoDB connected")
 
-    # Prepare empty namespaces before starting any financial work, without
-    # touching existing records. A failure is reported, not silently ignored.
-    from src.infra.mongo.financial_collections import prepare_financial_collections
+    from src.infra.mongo.financial_collections import (
+        ensure_financial_indexes, ensure_leaderboard_indexes, prepare_financial_collections)
     failures = await prepare_financial_collections(container.mongo_client.database)
     if failures:
         logger.error('Financial collection preparation incomplete: %s; first-use transactions may fail',
                      ', '.join(failures))
     else:
         logger.info('Financial collection namespaces ready')
+    index_failures = await ensure_financial_indexes(container.mongo_client.database)
+    if index_failures:
+        logger.error('Financial index creation incomplete: %s; duplicate-profile guard degraded',
+                     ', '.join(index_failures))
+    else:
+        logger.info('Financial hot-path indexes ready')
+    leaderboard_failures = await ensure_leaderboard_indexes(container.mongo_client.database)
+    if leaderboard_failures:
+        logger.error('Leaderboard index creation incomplete: %s; /senseitop falls back to collection scans',
+                     ', '.join(leaderboard_failures))
+    else:
+        logger.info('Leaderboard indexes ready')
 
     await container.hedgehog_service.ensure_indexes()
     await container.duel_service.start_recovery()
@@ -204,6 +215,23 @@ async def drain_polling_updates(dispatcher, *, timeout=25.0, cancel_timeout=3.0)
 
 async def main() -> None:
     """Главная функция."""
+    # SIGTERM (docker stop, platform restart) must drain in-flight updates
+    # and release resources exactly like Ctrl+C does: cancel the main task
+    # so every finally-block in main() runs before the process exits.
+    import signal
+    from contextlib import suppress as _suppress
+    loop = asyncio.get_running_loop()
+    _main_task = asyncio.current_task()
+
+    def _request_graceful_shutdown() -> None:
+        logger.info('Shutdown signal received: draining updates and stopping...')
+        if _main_task is not None:
+            _main_task.cancel()
+
+    for _sig in (signal.SIGINT, signal.SIGTERM):
+        with _suppress(NotImplementedError, RuntimeError):
+            loop.add_signal_handler(_sig, _request_graceful_shutdown)
+
     # Создаём бота и диспетчер
     bot = create_bot()
 
@@ -242,6 +270,11 @@ async def main() -> None:
         status = 503 if snapshot['enabled'] and not snapshot['ready'] else 200
         return web.json_response(snapshot, status=status)
     app.router.add_get('/health/campaigns', campaign_health)
+
+    from src.core.stage_metrics import stage_metrics
+    async def stages_health(request):
+        return web.json_response(stage_metrics.snapshot())
+    app.router.add_get('/health/stages', stages_health)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, '0.0.0.0', int(os.environ.get('PORT', '10000')))
@@ -383,5 +416,5 @@ async def main() -> None:
 if __name__ == "__main__":
     try:
         asyncio.run(main())
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, asyncio.CancelledError):
         logger.info("Bot stopped by user")

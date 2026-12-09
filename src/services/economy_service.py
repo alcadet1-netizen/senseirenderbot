@@ -6,6 +6,7 @@ import asyncio
 import math
 import random
 import time
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from typing import Optional, List, Tuple
 from motor.motor_asyncio import AsyncIOMotorDatabase
@@ -149,15 +150,10 @@ class EconomyService:
         chat_id: Optional[int] = None,
     ) -> dict:
         """Обработать награду за сообщение."""
-        logger.info(f"[ECONOMY] process_message_reward called for user {user_id}, apply_rewards={apply_rewards}")
+        logger.debug(f"[ECONOMY] process_message_reward called for user {user_id}, apply_rewards={apply_rewards}")
         lock_key = f"message_reward:{user_id}"
         lock = self._get_lock(lock_key)
         async with lock:
-            if apply_rewards and not is_bot:
-                day = datetime.now(timezone.utc).date().isoformat()
-                await self.users.update_one({'id': user_id, 'referral_version': 2,
-                    'referral_activity_days': {'$ne': day}, 'referral_bonus_paid': {'$ne': True}},
-                    {'$push': {'referral_activity_days': {'$each': [day], '$slice': -3}}})
             # Get or create user
             starter_amount = None
             user = await self.users.find_one({"id": user_id})
@@ -186,20 +182,34 @@ class EconomyService:
                 user = await self.users.find_one({"id": user_id})
                 logger.info(f"[ECONOMY] Created new user {user_id} with starter bonuses: {STARTER_XP} XP, {starter} coins, {STARTER_KATANA_LENGTH}cm katana")
             else:
-                # Update if needed
+                # Referral activity day is recorded from the profile we have
+                # just read: a fresh day costs one extra round-trip only on
+                # the first message of the day, not on every message. The
+                # Mongo filter still guards against races, so a stale read
+                # can never record the same day or overwrite a paid bonus.
+                if apply_rewards and not is_bot:
+                    day = datetime.now(timezone.utc).date().isoformat()
+                    if (user.get('referral_version') == 2
+                            and user.get('referral_bonus_paid') is not True
+                            and day not in (user.get('referral_activity_days') or [])):
+                        await self.users.update_one({'id': user_id, 'referral_version': 2,
+                            'referral_activity_days': {'$ne': day}, 'referral_bonus_paid': {'$ne': True}},
+                            {'$push': {'referral_activity_days': {'$each': [day], '$slice': -3}}})
+                # Update if needed: skip the round-trip entirely when the
+                # stored identity fields already match what Telegram sent.
                 update_data = {}
-                if username is not None:
+                if username is not None and user.get("username") != username:
                     update_data["username"] = username
-                if first_name:
+                if first_name and user.get("first_name") != first_name:
                     update_data["first_name"] = first_name
-                if last_name is not None:
+                if last_name is not None and user.get("last_name") != last_name:
                     update_data["last_name"] = last_name
                 if update_data:
                     await self.users.update_one({"id": user_id}, {"$set": update_data})
                     user.update(update_data)
 
             if user.get("is_banned", False):
-                logger.info(f"[ECONOMY] User {user_id} is banned, returning")
+                logger.debug(f"[ECONOMY] User {user_id} is banned, returning")
                 return {"success": False, "reason": "banned"}
 
             xp_reward = 0
@@ -224,9 +234,13 @@ class EconomyService:
                     current = await self.users.find_one({'id': user_id}, session=session)
                     if not current or current.get('is_banned'):
                         return None
+                    # One round-trip reads both bank accounts; debits stay in
+                    # the fixed single→main order regardless of cursor order.
+                    bank_docs = {doc['_id']: doc for doc in await self.bank.find(
+                        {'_id': {'$in': ['single', 'main']}}, session=session).to_list(length=2)}
                     accounts = []
                     for bank_id, field in (('single', 'coins'), ('main', 'balance')):
-                        doc = await self.bank.find_one({'_id': bank_id}, session=session) or {}
+                        doc = bank_docs.get(bank_id) or {}
                         value = float(doc.get(field, 0) or 0)
                         if not math.isfinite(value):
                             raise ValueError('Invalid bank balance')
@@ -246,13 +260,15 @@ class EconomyService:
                         remaining -= take
                     if remaining > 0:
                         raise RuntimeError('Message reward was not fully funded')
-                    credited = await self.users.update_one(
+                    # Credit and read-back are one atomic update: the AFTER
+                    # document carries messages_count/xp/coins for the ticket
+                    # check and the result without a second query.
+                    updated = await self.users.find_one_and_update(
                         {'id': user_id, 'is_banned': {'$ne': True}},
                         {'$inc': {'messages_count': 1, 'xp': xp_reward, 'coins': float(paid)}},
-                        session=session)
-                    if credited.matched_count != 1:
+                        return_document=ReturnDocument.AFTER, session=session)
+                    if updated is None:
                         raise RuntimeError('User unavailable during message reward')
-                    updated = await self.users.find_one({'id': user_id}, session=session)
                     await self.transactions.insert_one({
                         'user_id': user_id, 'tx_type': 'message_reward', 'xp_change': xp_reward,
                         'coins_change': float(paid),
@@ -290,7 +306,7 @@ class EconomyService:
                 "messages_count": user.get("messages_count", 0),
                 "starter_coins": starter_amount,
             }
-            logger.info(f"[ECONOMY] process_message_reward result for user {user_id}: {result}")
+            logger.debug(f"[ECONOMY] process_message_reward result for user {user_id}: {result}")
             return result
 
     async def _get_total_coins_in_circulation(self) -> float:

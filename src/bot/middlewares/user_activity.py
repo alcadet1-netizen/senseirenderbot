@@ -37,6 +37,7 @@ from aiogram import BaseMiddleware, Bot
 from aiogram.types import Message, User, CallbackQuery
 
 from src.core.constants import RANDOM_MESSAGE_CHANCE, THROTTLE_RATE_LIMIT_MESSAGES
+from src.core.stage_metrics import stage_metrics
 from src.core.container import Container
 from src.core.visuals import Visuals
 from src.services.throttle_service import ThrottleService
@@ -49,12 +50,13 @@ logger: Final[logging.Logger] = logging.getLogger(__name__)
 
 @contextmanager
 def _timed_activity_stage(stage: str):
-    """Log slow awaited stages without changing their ordering or outcome."""
+    """Record stage latency (p50/p95/p99 via /health/stages) and log slow stages."""
     started = time.monotonic()
     try:
         yield
     finally:
         elapsed = time.monotonic() - started
+        stage_metrics.record(stage, elapsed)
         if elapsed >= 1.0:
             logger.warning("[USER_ACTIVITY] Slow stage=%s duration_ms=%.0f", stage, elapsed * 1000)
 
@@ -835,7 +837,7 @@ class EnhancedUserActivityMiddleware(BaseMiddleware):
             Результат выполнения следующего обработчика
         """
         start_time = time.time()
-        logger.info(f"[USER_ACTIVITY] Start processing message from user {event.from_user.id if event.from_user else 'Unknown'}")
+        logger.debug(f"[USER_ACTIVITY] Start processing message from user {event.from_user.id if event.from_user else 'Unknown'}")
 
         try:
             # Проверяем валидность события
@@ -854,7 +856,8 @@ class EnhancedUserActivityMiddleware(BaseMiddleware):
 
         # Всегда продолжаем обработку
         duration_ms = (time.time() - start_time) * 1000
-        logger.info(f"[USER_ACTIVITY] Finished processing message from user {event.from_user.id if event.from_user else 'Unknown'} in {duration_ms:.2f} ms")
+        stage_metrics.record('user_activity.total', duration_ms / 1000)
+        logger.debug(f"[USER_ACTIVITY] Finished processing message from user {event.from_user.id if event.from_user else 'Unknown'} in {duration_ms:.2f} ms")
         return await handler(event, data)
 
     def _is_valid_event(self, event: Union[Message, CallbackQuery]) -> bool:
@@ -910,17 +913,25 @@ class EnhancedUserActivityMiddleware(BaseMiddleware):
             logger.error(f"Container is not initialized in UserActivityMiddleware for user {user_id}")
             return
 
-        # Update user activity in chat
-        with _timed_activity_stage("chat_activity"):
-            await container.chat_activity_service.update_user_activity(chat_id, user_id)
+        # Активность в чате и проверка разбана независимы: выполняем их
+        # параллельно. Награда по-прежнему начисляется строго после обоих
+        # этапов — throttle остаётся после разбана, порядок не меняется.
+        async def _update_chat_activity():
+            with _timed_activity_stage("chat_activity"):
+                await container.chat_activity_service.update_user_activity(chat_id, user_id)
 
-        # Если пользователь забанен в боте, но пишет сообщение и не забанен в чате — снимаем бан в боте
-        with _timed_activity_stage("unban_check"):
-            unban_check = await container.moderation_service.unban_if_active_in_chat(
-                bot=bot,
-                chat_id=chat_id,
-                user_id=user_id
-            )
+        async def _check_unban():
+            with _timed_activity_stage("unban_check"):
+                return await container.moderation_service.unban_if_active_in_chat(
+                    bot=bot,
+                    chat_id=chat_id,
+                    user_id=user_id
+                )
+
+        async with asyncio.TaskGroup() as _tg:
+            _tg.create_task(_update_chat_activity())
+            _unban_task = _tg.create_task(_check_unban())
+        unban_check = _unban_task.result()
         if unban_check["success"]:
             logger.info(f"🔓 User {user_id} auto-unbanned on message activity (was banned in DB, active in chat)")
 
@@ -937,19 +948,19 @@ class EnhancedUserActivityMiddleware(BaseMiddleware):
                     limit_seconds=self.config.throttle_seconds,
                     scope="message_rewards"
                 )
-        logger.info(f"[THROTTLE_CHECK] User {user_id} can_reward={can_reward} (throttle_seconds={self.config.throttle_seconds})")
+        logger.debug(f"[THROTTLE_CHECK] User {user_id} can_reward={can_reward} (throttle_seconds={self.config.throttle_seconds})")
 
         # Создаём процессор активности
         processor = ActivityProcessor(container, self.config)
 
-        logger.info(f"[USER_ACTIVITY] About to process message for user {user_id}, apply_rewards={can_reward}")
+        logger.debug(f"[USER_ACTIVITY] About to process message for user {user_id}, apply_rewards={can_reward}")
         # Обрабатываем сообщение и получаем уведомления
         notifications = await processor.process_message(
             user=user,
             chat_id=chat_id,
             apply_rewards=can_reward
         )
-        logger.info(f"[USER_ACTIVITY] Finished processing message for user {user_id}, got {len(notifications)} notifications")
+        logger.debug(f"[USER_ACTIVITY] Finished processing message for user {user_id}, got {len(notifications)} notifications")
 
         # Добавляем уведомления в очередь
         for notification in notifications:

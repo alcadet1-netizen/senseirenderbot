@@ -3,14 +3,16 @@
 """
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, List, Optional
 from datetime import datetime, timezone
 
+from aiogram.exceptions import TelegramRetryAfter
+
 from src.core.config import settings
 from src.infra.mongo.client import MongoClient
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -55,12 +57,9 @@ class BroadcastService:
         self._pending: Optional[BroadcastMessage] = None
 
     async def get_users(self) -> List[int]:
-        """Получить список пользователей для рассылки."""
-        # Get all non-banned users (or all users? Original got all for broadcast)
-        # We'll get all users that are not banned
-        cursor = self.users.find({"is_banned": {"$ne": True}})
-        users = await cursor.to_list(length=None)
-        return [u["id"] for u in users]
+        """Получить список id пользователей для рассылки (только нужные поля)."""
+        cursor = self.users.find({"is_banned": {"$ne": True}}, {"id": 1, "_id": 0})
+        return [doc["id"] async for doc in cursor]
 
     async def get_count(self) -> int:
         """Получить количество пользователей для рассылки."""
@@ -77,21 +76,51 @@ class BroadcastService:
     def clear_pending(self):
         self._pending = None
 
+    @staticmethod
+    async def _send_with_flood_backoff(
+            send_func: Callable, uid: int, message: BroadcastMessage,
+            max_retries: int = 3) -> bool:
+        """Honor Telegram's RetryAfter instead of dropping the recipient.
+
+        aiogram raises ``TelegramRetryAfter`` when the global send limit is
+        hit. Waiting the requested time and retrying is the only correct
+        reaction: counting the recipient as failed and continuing would
+        silently drop most of a large broadcast exactly when Telegram is
+        throttling the hardest.
+        """
+        for attempt in range(max_retries + 1):
+            try:
+                return await send_func(uid, message)
+            except TelegramRetryAfter as exc:
+                if attempt >= max_retries:
+                    raise
+                await asyncio.sleep(float(exc.retry_after) + 0.1)
+        return False
+
     async def broadcast(
         self,
         message: BroadcastMessage,
         send_func: Callable,
         delay: float = 0.05,
-        on_progress: Optional[Callable] = None
+        on_progress: Optional[Callable] = None,
+        flood_retries: int = 3
     ) -> BroadcastResult:
-        """Рассылка сообщений."""
-        user_ids = await self.get_users()
-        result = BroadcastResult(total=len(user_ids))
-        step = max(1, result.total // 10)
+        """Рассылка сообщений.
 
-        for i, uid in enumerate(user_ids):
+        Streams recipient ids from Mongo instead of materialising every
+        profile: at a multi-million audience the old ``to_list(length=None)``
+        would hold the whole collection in memory for the entire run. The
+        eligibility predicate is exactly the one ``get_count`` counts with.
+        """
+        result = BroadcastResult(total=await self.get_count())
+        step = max(1, result.total // 10)
+        cursor = self.users.find({"is_banned": {"$ne": True}}, {"id": 1, "_id": 0})
+        processed = 0
+        async for doc in cursor:
+            uid = doc["id"]
+            processed += 1
             try:
-                if await send_func(uid, message):
+                if await self._send_with_flood_backoff(send_func, uid, message, flood_retries):
                     result.success += 1
                 else:
                     result.failed += 1
@@ -102,8 +131,8 @@ class BroadcastService:
                 else:
                     result.failed += 1
 
-            if on_progress and (i + 1) % step == 0:
-                await on_progress(i + 1, result.total)
+            if on_progress and processed % step == 0:
+                await on_progress(processed, result.total)
             await asyncio.sleep(delay)
 
         return result
