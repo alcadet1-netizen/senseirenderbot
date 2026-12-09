@@ -115,6 +115,20 @@ class Container:
         return self._burn_service
 
     @property
+    def backup_service(self):
+        if self._backup_service is None:
+            from src.services.backup_service import BackupService
+            self._backup_service = BackupService(self.mongo_client, self.settings)
+        return self._backup_service
+
+    @property
+    def data_hygiene(self):
+        if self._data_hygiene is None:
+            from src.services.data_hygiene import DataHygieneService
+            self._data_hygiene = DataHygieneService(self.mongo_client)
+        return self._data_hygiene
+
+    @property
     def hedgehog_service(self):
         if getattr(self, '_hedgehog_service', None) is None:
             from src.services.hedgehog_service import HedgehogService
