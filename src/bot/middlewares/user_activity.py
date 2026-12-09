@@ -38,6 +38,7 @@ from aiogram.types import Message, User, CallbackQuery
 
 from src.core.constants import RANDOM_MESSAGE_CHANCE, THROTTLE_RATE_LIMIT_MESSAGES
 from src.core.stage_metrics import stage_metrics
+from src.core.telegram_outgoing import send_with_backoff
 from src.core.container import Container
 from src.core.visuals import Visuals
 from src.services.throttle_service import ThrottleService
@@ -466,7 +467,8 @@ class TelegramNotificationSender:
             return False
 
         try:
-            await bot.send_message(
+            await send_with_backoff(
+                bot.send_message,
                 chat_id=notification.chat_id,
                 text=notification.text,
                 parse_mode="HTML",
@@ -489,12 +491,21 @@ class NotificationQueue:
     с учётом приоритетов и лимитов.
     """
 
+    # A 512MB process must not accumulate unbounded notification bursts.
+    MAX_QUEUE_SIZE = 200
+
     def __init__(self, max_per_batch: int = 3):
         self._queue: List[Notification] = []
         self._max_per_batch = max_per_batch
 
     def add(self, notification: Notification) -> None:
-        """Добавляет уведомление в очередь."""
+        """Добавляет уведомление в очередь (низкий приоритет — жертва переполнения)."""
+        if len(self._queue) >= self.MAX_QUEUE_SIZE:
+            if notification.priority < 0:
+                return  # never buffer an endless low-priority burst
+            self._queue = [n for n in self._queue if n.priority >= 0]
+            if len(self._queue) >= self.MAX_QUEUE_SIZE:
+                self._queue.pop(0)  # drop the oldest as a last resort
         self._queue.append(notification)
 
     def get_batch(self) -> List[Notification]:

@@ -275,6 +275,20 @@ async def main() -> None:
     async def stages_health(request):
         return web.json_response(stage_metrics.snapshot())
     app.router.add_get('/health/stages', stages_health)
+
+    async def mongo_health(request):
+        try:
+            await container.mongo_client.measure_ping()
+        except Exception as exc:
+            return web.json_response({'ok': False, 'error': type(exc).__name__}, status=503)
+        return web.json_response({'ok': True,
+                                  'ping': container.mongo_client.ping_stats(),
+                                  'max_pool_size': settings.mongo_max_pool_size})
+    app.router.add_get('/health/mongo', mongo_health)
+
+    async def storage_health(request):
+        return web.json_response(await container.data_hygiene.storage_report())
+    app.router.add_get('/health/storage', storage_health)
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, '0.0.0.0', int(os.environ.get('PORT', '10000')))
@@ -339,6 +353,7 @@ async def main() -> None:
     emission_watch_task = None
     rooms_cleanup_task = None
     backup_task = None
+    hygiene_task = None
     try:
         await on_startup(bot, container)
         await container.dojo_miner_service.ensure_indexes()
@@ -355,6 +370,8 @@ async def main() -> None:
             container.dojo_rooms.cleanup_loop(), name='dojo-rooms-cleanup')
         backup_task = asyncio.create_task(
             container.backup_service.run_daily(bot), name='economy-backups')
+        hygiene_task = asyncio.create_task(
+            container.data_hygiene.run_daily(), name='data-hygiene')
         from src.services.fly_service import FlyService
         await FlyService(container).ensure_indexes()
         from src.services.join_request_watch import JoinRequestWatch
@@ -409,6 +426,9 @@ async def main() -> None:
         if backup_task is not None:
             backup_task.cancel()
             await asyncio.gather(backup_task, return_exceptions=True)
+        if hygiene_task is not None:
+            hygiene_task.cancel()
+            await asyncio.gather(hygiene_task, return_exceptions=True)
         try:
             if container.native_widget_transport is not None:
                 await container.native_widget_transport.close()

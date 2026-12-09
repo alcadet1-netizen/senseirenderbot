@@ -12,6 +12,7 @@ from typing import Optional, Dict, Set, Tuple, List
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from pymongo.errors import DuplicateKeyError
 from src.infra.mongo.client import MongoClient
+from src.core.telegram_outgoing import send_with_backoff
 from src.services.chat_activity_service import ChatActivityService
 from src.services.lottery_service import LotteryService
 from src.services.economy_service import EconomyService
@@ -942,7 +943,7 @@ class BanzaiService:
 
         text = BanzaiPresenter.render_one_minute_callout(mention)
         try:
-            await bot.send_message(chat_id, text, parse_mode="HTML")
+            await send_with_backoff(bot.send_message, chat_id, text, parse_mode="HTML")
         except Exception as e:
             logger.error(f"Failed to send Banzai 1-minute callout: {e}")
 
@@ -1037,7 +1038,7 @@ class BanzaiService:
                 is_leader=(leader_id is not None and int(leader_id) == uid)
             )
             try:
-                await bot.send_message(uid, body, parse_mode="HTML")
+                await send_with_backoff(bot.send_message, uid, body, parse_mode="HTML")
                 notified.add(uid)
                 sent += 1
             except TelegramForbiddenError:
@@ -1126,7 +1127,7 @@ class BanzaiService:
                     text = "<pre>\n" + "\n".join(lines) + "\n</pre>"
                     if reward_ton > 0:
                         text += f"\n{Visuals.diamond()} <b>+{reward_ton} GRAM</b>"
-                    await bot.send_message(int(winner_id), text, parse_mode="HTML")
+                    await send_with_backoff(bot.send_message, int(winner_id), text, parse_mode="HTML")
                 except Exception:
                     pass
             except Exception as e:

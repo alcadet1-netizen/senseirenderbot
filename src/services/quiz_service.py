@@ -13,6 +13,7 @@ from typing import Optional, Dict, List
 from datetime import datetime, timezone
 
 from src.core.config import settings
+from src.core.telegram_outgoing import send_with_backoff
 from src.core.constants import (
     DAILY_BASE_COINS,
     DAILY_BASE_XP,
@@ -75,7 +76,7 @@ class QuizService:
                     question_data = await self.get_next_question(chat_id)
                     if not question_data:
                         summary = await self.generate_summary(chat_id)
-                        await bot.send_message(chat_id, f"🏁 Спасибо всем за игру, вопросы кончились!\n\n{summary}", parse_mode="HTML")
+                        await send_with_backoff(bot.send_message, chat_id, f"🏁 Спасибо всем за игру, вопросы кончились!\n\n{summary}", parse_mode="HTML")
                         await self.stop_quiz(chat_id)
                         break
 
@@ -97,7 +98,7 @@ class QuizService:
             except Exception as e:
                 logger.error(f"Quiz error: {e}")
                 try:
-                    await bot.send_message(chat_id, "⚠️ Ошибка викторины.")
+                    await send_with_backoff(bot.send_message, chat_id, "⚠️ Ошибка викторины.")
                 except:
                     pass  # Bot might not be available
                 await self.stop_quiz(chat_id)
@@ -135,7 +136,7 @@ class QuizService:
                     # For now, we'll just try to send it
                     await bot.send_photo(chat_id, photo=image_path, caption=text_block, parse_mode="HTML")
                 else:
-                    await bot.send_message(chat_id, text_block, parse_mode="HTML")
+                    await send_with_backoff(bot.send_message, chat_id, text_block, parse_mode="HTML")
                 return
             except Exception as e:
                 if attempt == 2:

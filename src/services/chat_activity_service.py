@@ -14,6 +14,7 @@ from src.bot.middlewares.group_admin import group_admin_access, access_denied
 from src.core.config import settings
 from src.infra.mongo.client import MongoClient
 from src.texts.reminders import get_inactive_reminder
+from src.core.telegram_outgoing import send_with_backoff
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +89,7 @@ class ChatActivityService:
         for attempt in range(max_retries):
             try:
                 text = get_inactive_reminder()
-                await bot.send_message(chat_id, text, parse_mode="HTML")
+                await send_with_backoff(bot.send_message, chat_id, text, parse_mode="HTML")
                 logger.info(f"💤 Sent inactivity reminder to {chat_id} (attempt {attempt + 1})")
                 return True
             except Exception as e:
