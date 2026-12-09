@@ -57,12 +57,9 @@ class BroadcastService:
         self._pending: Optional[BroadcastMessage] = None
 
     async def get_users(self) -> List[int]:
-        """Получить список пользователей для рассылки."""
-        # Get all non-banned users (or all users? Original got all for broadcast)
-        # We'll get all users that are not banned
-        cursor = self.users.find({"is_banned": {"$ne": True}})
-        users = await cursor.to_list(length=None)
-        return [u["id"] for u in users]
+        """Получить список id пользователей для рассылки (только нужные поля)."""
+        cursor = self.users.find({"is_banned": {"$ne": True}}, {"id": 1, "_id": 0})
+        return [doc["id"] async for doc in cursor]
 
     async def get_count(self) -> int:
         """Получить количество пользователей для рассылки."""
@@ -108,12 +105,20 @@ class BroadcastService:
         on_progress: Optional[Callable] = None,
         flood_retries: int = 3
     ) -> BroadcastResult:
-        """Рассылка сообщений."""
-        user_ids = await self.get_users()
-        result = BroadcastResult(total=len(user_ids))
-        step = max(1, result.total // 10)
+        """Рассылка сообщений.
 
-        for i, uid in enumerate(user_ids):
+        Streams recipient ids from Mongo instead of materialising every
+        profile: at a multi-million audience the old ``to_list(length=None)``
+        would hold the whole collection in memory for the entire run. The
+        eligibility predicate is exactly the one ``get_count`` counts with.
+        """
+        result = BroadcastResult(total=await self.get_count())
+        step = max(1, result.total // 10)
+        cursor = self.users.find({"is_banned": {"$ne": True}}, {"id": 1, "_id": 0})
+        processed = 0
+        async for doc in cursor:
+            uid = doc["id"]
+            processed += 1
             try:
                 if await self._send_with_flood_backoff(send_func, uid, message, flood_retries):
                     result.success += 1
@@ -126,8 +131,8 @@ class BroadcastService:
                 else:
                     result.failed += 1
 
-            if on_progress and (i + 1) % step == 0:
-                await on_progress(i + 1, result.total)
+            if on_progress and processed % step == 0:
+                await on_progress(processed, result.total)
             await asyncio.sleep(delay)
 
         return result

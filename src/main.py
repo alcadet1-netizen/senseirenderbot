@@ -69,7 +69,8 @@ async def on_startup(bot: Bot, container: Container) -> None:
     await container.mongo_client.connect()
     logger.info("✅ MongoDB connected")
 
-    from src.infra.mongo.financial_collections import prepare_financial_collections, ensure_financial_indexes
+    from src.infra.mongo.financial_collections import (
+        ensure_financial_indexes, ensure_leaderboard_indexes, prepare_financial_collections)
     failures = await prepare_financial_collections(container.mongo_client.database)
     if failures:
         logger.error('Financial collection preparation incomplete: %s; first-use transactions may fail',
@@ -82,6 +83,12 @@ async def on_startup(bot: Bot, container: Container) -> None:
                      ', '.join(index_failures))
     else:
         logger.info('Financial hot-path indexes ready')
+    leaderboard_failures = await ensure_leaderboard_indexes(container.mongo_client.database)
+    if leaderboard_failures:
+        logger.error('Leaderboard index creation incomplete: %s; /senseitop falls back to collection scans',
+                     ', '.join(leaderboard_failures))
+    else:
+        logger.info('Leaderboard indexes ready')
 
     await container.hedgehog_service.ensure_indexes()
     await container.duel_service.start_recovery()

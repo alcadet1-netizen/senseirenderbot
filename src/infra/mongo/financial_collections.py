@@ -23,6 +23,15 @@ FINANCIAL_INDEXES = (
     ('tickets', [('code', 1)], {}),
 )
 
+# /senseitop sorts the whole users collection on every call; without these
+# indexes each command is a full collection scan at any real audience size.
+LEADERBOARD_INDEXES = (
+    ('users', [('xp', -1)], {}),
+    ('users', [('coins', -1)], {}),
+    ('users', [('messages_count', -1)], {}),
+    ('tickets', [('user_id', 1)], {}),
+)
+
 
 async def prepare_financial_collections(db):
     """Create namespaces outside transactions before polling or recovery.
@@ -64,17 +73,26 @@ async def ensure_financial_indexes(db):
     dedup-by-error semantics degrade to the pre-index behaviour until the
     data is cleaned.
     """
+    return await _create_indexes(db, FINANCIAL_INDEXES, 'financial')
+
+
+async def ensure_leaderboard_indexes(db):
+    """Create the leaderboard sort indexes once, idempotently."""
+    return await _create_indexes(db, LEADERBOARD_INDEXES, 'leaderboard')
+
+
+async def _create_indexes(db, specs, what):
     failed = []
-    for name, keys, options in FINANCIAL_INDEXES:
+    for name, keys, options in specs:
         try:
             await db[name].create_index(keys, **options)
         except OperationFailure as exc:
             # IndexNotFound-family or duplicate data (code 11000): visible, not fatal.
-            logger.warning('Financial index creation failed collection=%s index=%s code=%s',
-                           name, keys, exc.code)
+            logger.warning('%s index creation failed collection=%s index=%s code=%s',
+                           what, name, keys, exc.code)
             failed.append(f'{name}:{keys}')
         except Exception as exc:
-            logger.warning('Financial index creation failed collection=%s index=%s error_type=%s',
-                           name, keys, type(exc).__name__)
+            logger.warning('%s index creation failed collection=%s index=%s error_type=%s',
+                           what, name, keys, type(exc).__name__)
             failed.append(f'{name}:{keys}')
     return failed
