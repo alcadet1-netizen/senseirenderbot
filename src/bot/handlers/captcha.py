@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 router = Router(name="captcha")
 
 
-async def _grant_access(bot, chat_id: int, message_id: int | None, user_name: str = "сенсей", container=None) -> None:
+async def _grant_access(bot, chat_id: int, message_id: int | None, user_name: str = "сенсей", container=None, user_id: int | None = None) -> None:
     """Сообщает об успехе и убирает кнопку, чтобы её нельзя было нажать снова."""
     try:
         await bot.edit_message_text(
@@ -49,6 +49,15 @@ async def _grant_access(bot, chat_id: int, message_id: int | None, user_name: st
     # остался с пустым экраном после проверки.
     await _send_menu(bot, chat_id, user_name)
     await _replay_pending_start(bot, chat_id, container)
+
+    # Выбор языка уведомлений: один раз, сразу после капчи. best-effort —
+    # сбой выбора языка не должен выглядеть как провал капчи.
+    if container is not None and user_id:
+        from src.bot.language_menu import offer_language_selection
+        try:
+            await offer_language_selection(bot, chat_id, container, user_id)
+        except Exception:
+            logger.debug('Language offer skipped after captcha', exc_info=True)
 
 
 async def _replay_pending_start(bot, chat_id: int, container) -> None:
@@ -146,6 +155,7 @@ async def cb_captcha_check(callback: CallbackQuery, container: Container) -> Non
         await _grant_access(
             callback.bot, callback.message.chat.id,
             state.get("message_id"), user.first_name or "сенсей", container,
+            user_id=user.id,
         )
         return
 
@@ -284,4 +294,5 @@ async def on_reaction(event: MessageReactionUpdated, container: Container) -> No
             state.get("message_id") or event.message_id,
             user.first_name or "сенсей",
             container,
+            user_id=user.id,
         )
