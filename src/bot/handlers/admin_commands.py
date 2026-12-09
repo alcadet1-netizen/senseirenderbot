@@ -74,6 +74,24 @@ async def cmd_health(message: Message, container: Container) -> None:
     await message.answer(msg, parse_mode="HTML")
 
 
+@router.message(Command("backupnow"))
+async def cmd_backupnow(message: Message, container: Container, bot) -> None:
+    """Снапшот казны прямо сейчас + JSON-файл в этот чат (M0 без PITR)."""
+    document = await container.backup_service.snapshot()
+    data = container.backup_service.to_file_bytes(document)
+    from aiogram.types import BufferedInputFile
+    await message.answer_document(
+        BufferedInputFile(data, filename=f"sensei-economy-{document['_id']}.json"),
+        caption=(f"💾 Снапшот {document['_id']}\n"
+                 f"👤 юзеров: {document['counts']['users']} · "
+                 f"🏦 банков: {document['counts']['bank_docs']} · "
+                 f"⚔️ эскроу: {document['counts']['escrows']} · "
+                 f"🎟 билетов: {document['counts']['tickets']}"),
+        parse_mode="HTML",
+    )
+    logger.info("Manual economy snapshot exported admin=%s", message.from_user.id)
+
+
 @router.message(Command("emissionwatch"))
 async def cmd_emission_watch(message: Message, container: Container) -> None:
     """Private, read-only view of the accounted emission counters."""
