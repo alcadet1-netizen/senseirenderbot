@@ -78,7 +78,8 @@ class BossPresenter:
                       '⚠️ При побеге: −100 Coin с участника.']
             if config.get('seasonal'):
                 lines += ['🎄 Сундуки (1–3) и Coin-бонусы — случайные дары за удар;',
-                          f'{BOSSNY_CHIME_STEPS} ударов = бой курантов: урон ×2 + подарок.']
+                          f'{BOSSNY_CHIME_STEPS} ударов = бой курантов: урон ×2 + подарок.',
+                          '🎁 Подарок под ёлкой: 30 сек, первый нажавший забирает.']
         if last_action:
             # Public argument is plain text, not trusted HTML.
             lines += [clean(last_action, 64)]

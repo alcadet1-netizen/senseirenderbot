@@ -5,8 +5,11 @@
 обработка того же удара не задублирует выдачу. Основные выплаты боя
 (фонд победы/штраф) остаются в boss_settlement_service.
 """
+import asyncio
 import logging
 import random
+import time
+import uuid
 from datetime import datetime, timezone
 
 from src.core.constants import (
@@ -16,6 +19,13 @@ from src.core.constants import (
     BOSSNY_COIN_MAX,
     BOSSNY_COIN_MIN,
     BOSSNY_FREEZE_SECONDS,
+    BOSSNY_GIFT_CHESTS_MAX,
+    BOSSNY_GIFT_CHESTS_MIN,
+    BOSSNY_GIFT_CHEST_CHANCE,
+    BOSSNY_GIFT_KATANA_MAX,
+    BOSSNY_GIFT_KATANA_MIN,
+    BOSSNY_GIFT_LIFETIME,
+    BOSSNY_GIFT_TICKET_CHANCE,
     BOSSNY_MIDNIGHT_CHESTS,
 )
 from src.services.hedgehog_service import GameError
@@ -120,3 +130,129 @@ async def grant_midnight_gift(container, state: dict, user_id: int, hit_count: i
     except GameError as exc:
         logger.warning("bossny midnight gift skipped user=%s: %s", user_id, exc)
         return [header]
+
+
+# ═══ 🎄 «Подарок под ёлкой»: сообщение с кнопкой на 30 секунд ═══
+
+GIFT_TEXT = (
+    "🎄 <b>Подарок под ёлкой!</b>\n"
+    "Дед Хэшблейд выронил свёрток с подарком.\n"
+    "Первый, кто нажмёт кнопку, заберёт его!\n"
+    f"⏳ {BOSSNY_GIFT_LIFETIME} секунд — потом подарок уплывёт."
+)
+GIFT_BUTTON_TEXT = "🎁 Забрать подарок"
+CLAIMED_TEXT = "🎁 Подарок забрал {name}!"
+EXPIRED_TEXT = "❄️ Подарок уплыл — никто не успел."
+CLAIM_CALLBACK_PREFIX = "bossny_gift:"
+
+
+def roll_gift_prize() -> tuple:
+    """Приз подарка: билет / 1-2 сундука / +0.1-0.5 см к катане."""
+    roll = random.random()
+    if roll < BOSSNY_GIFT_TICKET_CHANCE:
+        return ("ticket", 1)
+    if roll < BOSSNY_GIFT_TICKET_CHANCE + BOSSNY_GIFT_CHEST_CHANCE:
+        return ("chest", random.randint(BOSSNY_GIFT_CHESTS_MIN, BOSSNY_GIFT_CHESTS_MAX))
+    return ("katana", round(random.uniform(BOSSNY_GIFT_KATANA_MIN, BOSSNY_GIFT_KATANA_MAX), 1))
+
+
+async def _grant_gift_prize(container, user_id: int, prize: tuple, request_id: str) -> str:
+    """Выдаёт приз; возвращает текст для игрока."""
+    kind, value = prize
+    if kind == "ticket":
+        result = await container.lottery_service.admin_add_ticket(user_id, 0)
+        if result.get("success"):
+            return f"🎫 В подарке был билет <code>{result['ticket_code']}</code>!"
+        logger.warning("bossny gift ticket failed user=%s: %s", user_id, result.get("error"))
+        value, kind = 1, "chest"  # билет не вышел — сундук вместо билета
+    if kind == "chest":
+        await _grant_chests(container, user_id, value, request_id)
+        return f"🎁 В подарке было {value} {chest_word(value)} в CHANCE!"
+    # katana: растит только настоящую катану; без неё — сундук-замена.
+    db = container.mongo_client.database
+    updated = await db.users.update_one(
+        {"id": user_id, "has_katana": True},
+        {"$inc": {"katana_length": value}})
+    if updated.matched_count == 1:
+        return f"⚔️ Катана подросла: +{value} см!"
+    await _grant_chests(container, user_id, 1, request_id)
+    return "🎁 Катаны не нашлось, Дед оставил 1 сундук в CHANCE!"
+
+
+async def spawn_gift(bot, container, chat_id: int, state: dict,
+                     lifetime: int = BOSSNY_GIFT_LIFETIME):
+    """Публикует сообщение с кнопкой и пишет doc в bossny_gifts.
+
+    Срок жизни страхуется дважды: best-effort задача гасит кнопку, а
+    атомарный claim не даёт забрать просроченный подарок даже при
+    рестарте процесса.
+    """
+    battle = _battle_id(state)
+    gift_id = f"{battle}:{uuid.uuid4().hex[:8]}"
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=GIFT_BUTTON_TEXT,
+                             callback_data=CLAIM_CALLBACK_PREFIX + gift_id)
+    ]])
+    msg = await bot.send_message(chat_id, GIFT_TEXT, parse_mode="HTML",
+                                 reply_markup=keyboard)
+    await container.mongo_client.database.bossny_gifts.insert_one(dict(
+        _id=gift_id, battle_id=battle, chat_id=chat_id,
+        message_id=msg.message_id, status="pending",
+        created_at=datetime.now(timezone.utc),
+        expires_at=time.time() + lifetime))
+    asyncio.create_task(_expire_gift_later(bot, container, gift_id, lifetime),
+                        name=f"bossny-gift-{gift_id}")
+    return msg
+
+
+async def _expire_gift_later(bot, container, gift_id: str, lifetime: int) -> None:
+    """Гасит кнопку просроченного подарка; claim сам не даст забрать позже."""
+    await asyncio.sleep(lifetime + 1)
+    db = container.mongo_client.database
+    doc = await db.bossny_gifts.find_one_and_update(
+        {"_id": gift_id, "status": "pending"},
+        {"$set": {"status": "expired", "expired_at": datetime.now(timezone.utc)}})
+    if not doc:
+        return
+    try:
+        await bot.edit_message_text(
+            EXPIRED_TEXT, chat_id=doc["chat_id"], message_id=doc["message_id"],
+            reply_markup=None)
+    except Exception:
+        logger.debug("Gift expiry edit failed gift=%s", gift_id, exc_info=True)
+
+
+async def claim_gift(container, gift_id: str, user) -> tuple:
+    """Атомарно забрать подарок: первый нажавший — победитель.
+
+    Returns (status, alert_text, doc): status in claimed/taken/expired/missing.
+    """
+    db = container.mongo_client.database
+    profile = (await container.user_service.get_or_create(
+        user_id=user.id, username=user.username,
+        first_name=user.first_name or ""))["user"]
+
+    prize = roll_gift_prize()
+    claimed = await db.bossny_gifts.find_one_and_update(
+        {"_id": gift_id, "status": "pending", "expires_at": {"$gt": time.time()}},
+        {"$set": {"status": "claimed", "claimed_by": user.id,
+                  "claimed_name": user.first_name or user.username or f"User {user.id}",
+                  "prize": list(prize),
+                  "claimed_at": datetime.now(timezone.utc)}})
+    if claimed is None:
+        doc = await db.bossny_gifts.find_one({"_id": gift_id})
+        if doc is None:
+            return ("missing", "Этот подарок из другого боя.", None)
+        if doc.get("status") == "claimed":
+            who = doc.get("claimed_name") or "другой игрок"
+            return ("taken", f"Не успел — подарок уже забрал {who}.", doc)
+        # Честно помечаем истёкший подарок, чтобы кнопка не оставалась «живой».
+        await db.bossny_gifts.update_one(
+            {"_id": gift_id, "status": "pending"},
+            {"$set": {"status": "expired", "expired_at": datetime.now(timezone.utc)}})
+        return ("expired", "Подарок истёк: время вышло.", doc)
+
+    text = await _grant_gift_prize(container, user.id, tuple(prize),
+                                   f"bossny_gift:{gift_id}")
+    return ("claimed", text, claimed)

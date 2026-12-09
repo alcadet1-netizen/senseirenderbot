@@ -18,6 +18,8 @@ from src.core.config import settings
 from src.core.constants import (
     BOSSNY_CHIME_STEPS,
     BOSSNY_FREEZE_SECONDS,
+    BOSSNY_GIFT_CHANCE,
+    BOSSNY_GIFT_GAP_SECONDS,
     BOSS_COOLDOWN_MINUTES,
     BOSS_ULT_COOLDOWN_HOURS,
     BOSS_ULT_REQUIRED_HITS,
@@ -106,6 +108,7 @@ class BossAttackResult:
     is_weakness: bool = False
     is_crit: bool = False
     is_break: bool = False
+    gift_due: bool = False
 
 
 class BossService:
@@ -303,6 +306,7 @@ class BossService:
             state["seasonal"] = True
             state["ny_chimes"] = 0
             state["ny_chimes_total"] = 0
+            state["ny_gift_at"] = 0.0
 
         try:
             await self.boss_state.update_one(
@@ -366,6 +370,7 @@ class BossService:
             now = time.time()
             user_key = str(user_id)
             event = None  # Initialize event to avoid UnboundLocalError
+            gift_due = False
 
             # --- Shield/Break Mechanics ---
             # Initialize shield fields if missing (backward compatibility)
@@ -492,6 +497,16 @@ class BossService:
                         event = "ny_midnight"
                     state["ny_chimes"] = ny_chimes
 
+                    # «Подарок под ёлкой»: редкий дроп с окном нажатия.
+                    # Решение внутри блокировки боя — два одновременных
+                    # удара не плодят два подарка.
+                    gift_due = (
+                        now - float(state.get("ny_gift_at", 0.0)) >= BOSSNY_GIFT_GAP_SECONDS
+                        and random.random() < BOSSNY_GIFT_CHANCE
+                    )
+                    if gift_due:
+                        state["ny_gift_at"] = now
+
                 # Check thresholds (only if no break_started event)
                 new_hp_percent = (state["hp"] / max_hp) * 100
 
@@ -570,7 +585,8 @@ class BossService:
                 is_dodge=is_evaded,
                 combo_count=combo_count,
                 is_weakness=is_weakness_active,
-                is_break=is_break_active
+                is_break=is_break_active,
+                gift_due=gift_due
             )
 
     async def get_leaderboard(self, limit: int = 3) -> list[dict]:
