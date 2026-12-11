@@ -663,7 +663,7 @@ async def test_top_text_medals_for_podium():
     service.db = SimpleNamespace(senseimafia_stats=stats)
     text = await service.top_text()
     lines = text.split("\n")
-    assert lines[1].startswith("🥇")
-    assert lines[2].startswith("🥈")
-    assert lines[3].startswith("🥉")
+    assert "🥇" in lines[1] and "tg://emoji?id=" in lines[1]
+    assert "🥈" in lines[2] and "tg://emoji?id=" in lines[2]
+    assert "🥉" in lines[3] and "tg://emoji?id=" in lines[3]
     assert lines[4].startswith("4.")              # с 4-го — обычные цифры

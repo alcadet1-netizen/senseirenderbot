@@ -99,16 +99,19 @@ def help_text() -> str:
         "• /sm me — повторно прислать свою роль в ЛС\n"
         "• /sm stop — отменить игру (организатор или админ)\n"
         "• /sm top — таблица лидеров\n\n"
-        "Игра идёт по очереди: 🌙 ночь (способности в ЛС) → "
-        "☀️ день (обсуждение и голосование в чате)."
+        "Игра идёт по очереди: " + sm.premium("🌙") +
+        " ночь (способности в ЛС) → " + sm.premium("☀️") +
+        " день (обсуждение и голосование в чате)."
     )
 
 
 def rules_text() -> str:
     return (
         "📜 <b>Правила SENSEI MAFIA</b>\n\n"
-        "<b>Фазы.</b> После раздачи ролей наступает 🌙 ночь: каждый с "
-        "способностью получает ЛС с кнопками. Затем ☀️ день: обсуждение, "
+        "<b>Фазы.</b> После раздачи ролей наступает " +
+        sm.premium("🌙") + " ночь: каждый с "
+        "способностью получает ЛС с кнопками. Затем " + sm.premium("☀️") +
+        " день: обсуждение, "
         "защита Монаха и открытое голосование. Победа определяется после "
         "каждой фазы.\n\n"
         "<b>Победа города</b> — устранить Сёгуна и всех ронинов.\n"
@@ -138,7 +141,7 @@ def _esc(text: object) -> str:
 
 def _seat_label(player: sm.Player) -> str:
     # Погибшие видны во всех списках (статус, тиммейты, итоги).
-    dead = "" if player.alive else " 💀"
+    dead = "" if player.alive else " " + sm.premium("💀")
     return f"#{player.seat} {_esc(player.label)}{dead}"
 
 
@@ -440,7 +443,8 @@ class SenseiMafiaService:
         await self._say(
             bot, game.chat_id,
             f"🥷 <b>Игра началась!</b> Игроков: {len(game.players)}. "
-            "Роли отправлены в ЛС. Наступает 🌙 первая ночь…",
+            "Роли отправлены в ЛС. Наступает " + sm.premium("🌙") +
+            " первая ночь…",
         )
         self._event(game.chat_id).clear()
         self._tasks[game.chat_id] = asyncio.create_task(self._run(bot, game.chat_id))
@@ -534,7 +538,7 @@ class SenseiMafiaService:
         alive = len(sm.alive_players(game))
         await self._say(
             bot, game.chat_id,
-            f"🌙 <b>Ночь {game.cycle}</b> · живых: {alive}\n"
+            f"{sm.premium('🌙')} <b>Ночь {game.cycle}</b> · живых: {alive}\n"
             "Игроки со способностями — действуйте в ЛС. "
             f"Осталось {int(self.timings.night)} сек.",
         )
@@ -592,8 +596,8 @@ class SenseiMafiaService:
             else:
                 choice = "—"
             lines += [
-                f"✅ Ваш ход: <b>{choice}</b> — можно изменить "
-                "до конца ночи.",
+                f"{sm.premium('✅')} Ваш ход: <b>{choice}</b> — можно "
+                "изменить до конца ночи.",
                 "",
             ]
 
@@ -641,9 +645,10 @@ class SenseiMafiaService:
             uid = event.user_id
             p = event.payload
             if event.kind == "blocked":
-                await self._dm(bot, uid,
-                               "🌙 Вы заблокированы этой ночью — "
-                               "ваша способность не сработает.")
+                await self._dm(
+                    bot, uid,
+                    sm.premium("🌙") + " Вы заблокированы этой ночью — "
+                    "ваша способность не сработает.")
             elif event.kind == "check_result":
                 await self._dm(
                     bot, uid,
@@ -708,7 +713,7 @@ class SenseiMafiaService:
 
     async def _announce_night_results(self, bot: Bot, game: sm.Game,
                                       result: sm.NightResult) -> None:
-        lines = [f"☀️ <b>Наступает день {game.cycle}.</b>"]
+        lines = [f"{sm.premium('☀️')} <b>Наступает день {game.cycle}.</b>"]
         if result.deaths:
             for death in result.deaths:
                 role = death.original_role or death.role
@@ -716,8 +721,10 @@ class SenseiMafiaService:
                 who = f"#{death.seat} {_esc(death.name)}"
                 role_part = f" — {spec.emoji} <b>{spec.title}</b>" if spec else ""
                 cause = CAUSE_TEXT.get(death.cause, "погиб")
-                cause_emoji = CAUSE_EMOJI.get(death.cause, "💀")
-                lines.append(f"💀 {who}{role_part} ({cause_emoji} {cause}).")
+                cause_emoji = sm.premium(CAUSE_EMOJI.get(death.cause, "💀"))
+                lines.append(
+                    f"{sm.premium('💀')} {who}{role_part} "
+                    f"({cause_emoji} {cause}).")
         else:
             lines.append("Ночь прошла без жертв.")
         lines.append("")
@@ -779,7 +786,8 @@ class SenseiMafiaService:
                     bot, monk.user_id,
                     f"🧘 <b>День {game.cycle}.</b> Выберите игрока, на которого "
                     "накладывается защита: за него нельзя голосовать в этот день. "
-                    "Он будет отмечен 🔒 в бюллетене. Повторно того же игрока "
+                    "Он будет отмечен " + sm.premium("🔒") +
+                    " в бюллетене. Повторно того же игрока "
                     f"защитить нельзя. Окно: {int(self.timings.monk)} сек.",
                     InlineKeyboardMarkup(inline_keyboard=rows),
                 )
@@ -796,7 +804,7 @@ class SenseiMafiaService:
             bot, chat_id,
             f"🗳 <b>Голосование открыто</b> ({int(self.timings.vote)} сек). "
             "Голос можно менять; защищённого Монахом нельзя — он отмечен "
-            f"🔒.\n\n{tally_text}",
+            f"{sm.premium('🔒')}.\n\n{tally_text}",
             kb,
         )
         if vote_msg:
@@ -922,7 +930,7 @@ class SenseiMafiaService:
             if tally.abstain:
                 body += f"\n🚫 Воздержались: {len(tally.abstain)}"
         if closed:
-            header = f"📋 Итог голосования ({voted}/{alive}):"
+            header = f"{sm.premium('📋')} Итог голосования ({voted}/{alive}):"
         else:
             header = f"Живых: {alive} · проголосовали: <b>{voted}/{alive}</b>"
         return f"{header}\n{body}"
@@ -1009,7 +1017,8 @@ class SenseiMafiaService:
         if not docs:
             return "Пока ни одной игры — станьте первыми: /sm start"
         lines = ["🏆 <b>Топ игроков SENSEI MAFIA</b>"]
-        medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+        medals = {1: sm.premium("🥇"), 2: sm.premium("🥈"),
+                  3: sm.premium("🥉")}
         for i, doc in enumerate(docs, start=1):
             name = doc.get("username") or doc.get("name") or str(doc.get("_id"))
             prefix = f"@{_esc(name)}" if doc.get("username") else _esc(name)
@@ -1037,13 +1046,14 @@ class SenseiMafiaService:
                 "veto": "вето Даймё",
                 "": "подведение итогов",
             }.get(game.day_stage, "идёт голосование")
-            phase_title = f"☀️ день {game.cycle} — {stage}"
+            phase_title = f"{sm.premium('☀️')} день {game.cycle} — {stage}"
         else:
             phase_title = {
-                sm.Phase.LOBBY: "📋 набор игроков",
-                sm.Phase.NIGHT: f"🌙 ночь {game.cycle} — ждём ходы",
-                sm.Phase.DAY: f"☀️ день {game.cycle}",
-                sm.Phase.ENDED: "🏁 завершена",
+                sm.Phase.LOBBY: f"{sm.premium('📋')} набор игроков",
+                sm.Phase.NIGHT: (
+                    f"{sm.premium('🌙')} ночь {game.cycle} — ждём ходы"),
+                sm.Phase.DAY: f"{sm.premium('☀️')} день {game.cycle}",
+                sm.Phase.ENDED: f"{sm.premium('🏁')} завершена",
             }[game.phase]
         players = ", ".join(_seat_label(p) for p in game.players) or "—"
         alive = len(sm.alive_players(game))
@@ -1098,7 +1108,7 @@ class SenseiMafiaService:
         if not ok:
             return ("📩 Не удалось отправить ЛС — откройте личку бота "
                     "(/start) и повторите /sm me.")
-        return "✅ Карточка роли отправлена в ЛС."
+        return sm.premium("✅") + " Карточка роли отправлена в ЛС."
 
     def status_for_user(self, user_id: int) -> str:
         """Статус партии игрока — работает из ЛС бота."""
@@ -1278,7 +1288,7 @@ class SenseiMafiaService:
                 if message is not None:
                     await self._edit(
                         bot, user_id, message.message_id,
-                        f"✅ {msg}", None)
+                        f"{sm.premium('✅')} {msg}", None)
             return msg
 
         if code == "t":

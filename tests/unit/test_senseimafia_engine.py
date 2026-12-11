@@ -624,3 +624,16 @@ def test_wrong_role_cannot_use_foreign_action():
     monk = by_role(game, sm.Role.MONK)
     ok, msg = sm.submit_night(game, monk.user_id, sm.NightKind.KILL, 1)
     assert not ok and "ночного действия" in msg
+
+
+def test_premium_emoji_wraps_random_ids():
+    """Премиум-эмодзи: HTML-ссылка на случайный id из набора."""
+    for char, ids in sm.PREMIUM_EMOJI.items():
+        out = sm.premium(char)
+        assert out.startswith('<a href="tg://emoji?id=')
+        assert out.endswith(f">{char}</a>")
+        assert any(f"id={eid}" in out for eid in ids)
+    # Неизвестный эмодзи остаётся как есть — хелпер безопасен везде.
+    assert sm.premium("🍀") == "🍀"
+    # Рандом: несколько вызовов дают разные id (3 id, 30 раз).
+    assert len({sm.premium("💀") for _ in range(30)}) > 1

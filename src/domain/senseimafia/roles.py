@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
+from .emoji import premium
+
 
 class Alignment(str, Enum):
     """Сторона игры."""
@@ -256,9 +258,9 @@ def role_card(role: Role) -> str:
     spec = ROLE_SPECS[role]
     lines = [f"{spec.emoji} <b>{spec.title}</b> — {spec.side}"]
     if spec.night:
-        lines.append(f"🌙 Ночь: {spec.night}")
+        lines.append(f"{premium('🌙')} Ночь: {spec.night}")
     if spec.day:
-        lines.append(f"☀️ День: {spec.day}")
+        lines.append(f"{premium('☀️')} День: {spec.day}")
     lines.append(f"🏆 {spec.win}")
     return "\n".join(lines)
 

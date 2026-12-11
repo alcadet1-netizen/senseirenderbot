@@ -460,12 +460,14 @@ def test_status_shows_phase_icons_and_dead_marks():
     victim = game.players[-1]
     sm.apply_lynch(game, victim.seat, rng=service._rng)
     text = service.status_text(CHAT)
-    assert "🌙 ночь 1" in text
+    assert "ночь 1" in text
+    assert "🌙" in text and "tg://emoji?id=" in text   # премиум-эмодзи фазы
     assert "💀" in text                           # погибший виден за столом
 
     game.phase = sm.Phase.DAY
     game.day_stage = "vote"
-    assert "☀️ день 1" in service.status_text(CHAT)
+    day = service.status_text(CHAT)
+    assert "день 1" in day and "☀️" in day and "tg://emoji?id=" in day
 
 
 def test_night_prompt_marks_current_choice_on_button():

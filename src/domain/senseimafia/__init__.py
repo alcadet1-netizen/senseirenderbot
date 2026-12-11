@@ -4,6 +4,10 @@
 сервис и хендлеры только обходят её стороной.
 """
 
+from .emoji import (
+    PREMIUM_EMOJI,
+    premium,
+)
 from .engine import (
     CheckEntry,
     Death,
@@ -75,6 +79,7 @@ __all__ = [
     "CheckEntry", "Death", "Game", "GameEvent", "NightKind", "NightResult",
     "NIGHT_KIND_BY_ROLE", "REQUIRED_NIGHT_ROLES",
     "DAY_STAGES", "game_from_doc", "game_to_doc",
+    "PREMIUM_EMOJI", "premium",
     "Phase", "Player", "TallyResult", "WinnerInfo",
     "add_player", "alive_mafia", "alive_players", "apply_deaths",
     "apply_lynch", "apply_veto", "assign_roles", "begin_day", "begin_night",
