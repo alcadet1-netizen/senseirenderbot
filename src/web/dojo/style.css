@@ -3516,6 +3516,14 @@ button:focus-visible {
 .boot.is-done {
   opacity: 0;
   pointer-events: none;
+  /* Пока идёт fade-out, слой остаётся в раскладке. `visibility: hidden`
+     снимается только после анимации: если убрать слой мгновенно, под ним
+     на один кадр виден ещё не отрисованный интерфейс — это и есть
+     «мигание на загрузке» на слабых устройствах. */
+  visibility: hidden;
+  transition:
+    opacity 0.55s ease,
+    visibility 0s linear 0.55s;
 }
 
 .boot-art {
