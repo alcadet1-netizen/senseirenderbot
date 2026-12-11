@@ -190,10 +190,18 @@ async def sm_callback(cb: CallbackQuery, container: Container,
         if cb.message is None or cb.message.chat.id != chat_id:
             await cb.answer("Игра уже не идёт.", show_alert=True)
             return
-        reply = await service.join(
-            bot, chat_id, user.id, user.full_name, user.username)
-        # Тост ответившему + обновление счётчика делает service.join.
-        await cb.answer(reply[:190])
+        try:
+            reply = await service.join(
+                bot, chat_id, user.id, user.full_name, user.username)
+        except Exception:
+            # Любая ошибка входа обязана быть видной, а не «тихим» кручением.
+            logger.exception("senseimafia: join failed user=%s chat=%s",
+                             user.id, chat_id)
+            await cb.answer("Ошибка входа — попробуйте ещё раз.",
+                            show_alert=True)
+            return
+        # Ответ алертом: вход в игру должен подтверждаться однозначно.
+        await cb.answer(reply[:190], show_alert=True)
         return
 
     try:

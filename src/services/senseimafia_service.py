@@ -175,6 +175,8 @@ class SenseiMafiaService:
         self._shogun_msg: dict[int, tuple[int, int]] = {}  # chat -> (uid, msg)
         self._veto_answer: dict[int, bool] = {}   # chat -> ответ Даймё
         self._drafts: dict[int, tuple[int, int]] = {}  # uid -> (chat, seat) Оригами
+        # Кому уже объяснили в чате, что ЛС закрыты (один раз за набор).
+        self._lobby_warned: dict[int, set[int]] = {}
         self._top_cache: tuple[float, str] | None = None
 
     # ------------------------------------------------------------------
@@ -256,13 +258,19 @@ class SenseiMafiaService:
         return await self._dm_msg(bot, user_id, text, markup) is not None
 
     async def _edit(self, bot: Bot, chat_id: int, message_id: int, text: str,
-                    markup: InlineKeyboardMarkup | None = None) -> None:
+                    markup: InlineKeyboardMarkup | None = None) -> bool:
+        """Правка сообщения. False — правка не удалась: вызывающий может
+        перепубликовать сообщение (иначе окно выглядело бы «замёрзшим»)."""
         try:
             await send_with_backoff(
                 bot.edit_message_text, text, chat_id, message_id,
                 reply_markup=markup, parse_mode="HTML")
+            return True
         except Exception as exc:
+            if "not modified" in str(exc).lower():
+                return True  # содержимое уже актуально
             logger.debug("senseimafia: edit failed: %s", exc)
+            return False
 
     async def _say(self, bot: Bot, chat_id: int, text: str,
                    markup: InlineKeyboardMarkup | None = None) -> int | None:
@@ -292,6 +300,7 @@ class SenseiMafiaService:
         if not ok:
             return msg
         self._games[chat_id] = game
+        self._lobby_warned.pop(chat_id, None)  # новый набор — заново
         await self._save(game)
         text = self._lobby_text(game)
         kb = self._join_kb(chat_id)
@@ -340,7 +349,7 @@ class SenseiMafiaService:
             if game is None or game.phase is not sm.Phase.LOBBY:
                 return
             if len(game.players) < sm.MIN_PLAYERS:
-                await self._say(
+                await self._close_lobby_msg(
                     bot, chat_id,
                     f"🙅 Набор закрыт: {len(game.players)} игрок(ов) — "
                     f"нужно минимум {sm.MIN_PLAYERS}. Игра отменена.",
@@ -370,9 +379,23 @@ class SenseiMafiaService:
             "Открытые ЛС обязательны для игры.",
         )
         if not reachable:
+            # Причина отказа должна быть видна чату: иначе организатор
+            # видит «окно не обновляется» и не понимает, почему.
+            logger.info("senseimafia: join rejected, DM closed "
+                        "user=%s chat=%s", user_id, chat_id)
+            warned = self._lobby_warned.setdefault(chat_id, set())
+            if user_id not in warned:
+                warned.add(user_id)
+                mention = (f"@{_esc(username)}" if username
+                           else _esc(name))
+                await self._say(
+                    bot, chat_id,
+                    f"📩 {mention} не может вступить: ЛС с ботом закрыты. "
+                    "Нажмите /start в личке бота и повторите кнопку.",
+                )
             return (
-                "📩 Не удалось отправить вам ЛС. Откройте личку бота "
-                "(/start) и повторите /sm join."
+                "📩 ЛС с ботом закрыты: откройте личку бота (/start) "
+                "и повторите."
             )
         ok, msg = sm.add_player(game, user_id, name, username)
         if not ok:
@@ -396,11 +419,27 @@ class SenseiMafiaService:
             await self._refresh_lobby(bot, game)
         return msg
 
-    async def _refresh_lobby(self, bot: Bot, game: sm.Game) -> None:
-        message_id = self._lobby_msg.get(game.chat_id)
+    async def _close_lobby_msg(self, bot: Bot, chat_id: int,
+                               text: str) -> None:
+        """Закрыть сообщение набора: снять клавиатуру и показать итог."""
+        message_id = self._lobby_msg.pop(chat_id, None)
         if message_id:
-            await self._edit(bot, game.chat_id, message_id,
-                             self._lobby_text(game), self._join_kb(game.chat_id))
+            await self._edit(bot, chat_id, message_id, text, None)
+
+    async def _refresh_lobby(self, bot: Bot, game: sm.Game) -> None:
+        """Перерисовать окно набора. Если правка невозможна (сообщение
+        удалено/недоступно) — публикуем новое, иначе окно «замёрзнет»."""
+        text = self._lobby_text(game)
+        kb = self._join_kb(game.chat_id)
+        message_id = self._lobby_msg.get(game.chat_id)
+        if message_id and await self._edit(bot, game.chat_id, message_id,
+                                           text, kb):
+            return
+        fresh = await self._say(bot, game.chat_id, text, kb)
+        if fresh:
+            self._lobby_msg[game.chat_id] = fresh
+            logger.warning("senseimafia: lobby message re-posted chat=%s",
+                           game.chat_id)
 
     async def start_now(self, bot: Bot, chat_id: int, user_id: int) -> str:
         game = self._games.get(chat_id)
@@ -422,10 +461,8 @@ class SenseiMafiaService:
 
     async def _begin(self, bot: Bot, game: sm.Game) -> str:
         """Раздать роли, отправить карточки, запустить игровой цикл."""
-        lobby_msg = self._lobby_msg.pop(game.chat_id, None)
-        if lobby_msg:
-            await self._edit(bot, game.chat_id, lobby_msg,
-                             "🥷 Набор закрыт. Роли разданы!")
+        await self._close_lobby_msg(bot, game.chat_id,
+                                    "🥷 Набор закрыт. Роли разданы!")
         sm.start_game(game, rng=self._rng)
         await self._save(game)
 
@@ -1124,6 +1161,9 @@ class SenseiMafiaService:
         if game.phase is sm.Phase.ENDED:
             await self._drop(chat_id, keep_game=False)
             return "Игра уже завершена — состояние очищено."
+        # Сначала снимаем клавиатуру с окна набора (пока id ещё в памяти),
+        # иначе после стопа кнопка «Вступить» останется и будет врать.
+        await self._close_lobby_msg(bot, chat_id, "🛑 Набор отменён.")
         await self._drop(chat_id, keep_game=False)
         await self._say(bot, chat_id, "🛑 Игра отменена организатором.")
         return "Игра остановлена."
@@ -1231,6 +1271,7 @@ class SenseiMafiaService:
         self._vote_msg.pop(chat_id, None)
         self._shogun_msg.pop(chat_id, None)
         self._veto_answer.pop(chat_id, None)
+        self._lobby_warned.pop(chat_id, None)
         self._drafts = {uid: d for uid, d in self._drafts.items()
                         if d[0] != chat_id}
         if not keep_game:

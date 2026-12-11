@@ -27,6 +27,7 @@ class FakeBot:
         self.fail_users = set(fail_users)
         self.sent: list[tuple[int, str]] = []
         self.edited: list[tuple[int, int, str]] = []
+        self.edited_markup: list = []   # reply_markup каждой правки
         self._seq = 0
 
     async def send_message(self, chat_id, text, **kwargs):
@@ -38,6 +39,7 @@ class FakeBot:
 
     async def edit_message_text(self, text, chat_id, message_id, **kwargs):
         self.edited.append((chat_id, message_id, text))
+        self.edited_markup.append(kwargs.get("reply_markup"))
 
 
 def make_service(**timing) -> SenseiMafiaService:
@@ -140,7 +142,8 @@ async def test_lobby_closes_automatically_when_too_few():
         await asyncio.sleep(0.2)
         game = service.get_game(CHAT)
         assert game is not None and game.phase is sm.Phase.ENDED
-        assert any("Набор закрыт" in text for _, text in bot.sent)
+        # Итог — правка самого окна набора (снятие клавиатуры).
+        assert any("Набор закрыт" in text for _, _, text in bot.edited)
     finally:
         await service.shutdown()
 
@@ -485,3 +488,145 @@ def test_night_prompt_marks_current_choice_on_button():
     # Остальные кнопки без отметки.
     others = [t for t in labels if not t.startswith("✅")]
     assert len(others) == len(labels) - 1
+
+
+# --------------------------------------------------------------------------
+# Кнопка «Вступить»: отказы видны, окно не «замёрзает», стоп снимает кнопки
+# --------------------------------------------------------------------------
+
+async def test_join_dm_failure_announced_in_chat_once():
+    """Игрок без открытых ЛС получает понятный отказ и объявление в чате
+    (один раз), стол при этом не вырастает."""
+    service = make_service()
+    bot = FakeBot(fail_users={3001})
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None)
+        reply = await service.join(bot, CHAT, 3001, "Молчун", None)
+        assert "ЛС" in reply
+        warns = [t for c, t in bot.sent
+                 if c == CHAT and "не может вступить" in t]
+        assert len(warns) == 1
+        # Повторные нажатия не спамят в чат.
+        reply = await service.join(bot, CHAT, 3001, "Молчун", None)
+        assert "ЛС" in reply
+        warns = [t for c, t in bot.sent
+                 if c == CHAT and "не может вступить" in t]
+        assert len(warns) == 1
+        assert len(service.get_game(CHAT).players) == 1
+    finally:
+        await service.shutdown()
+
+
+class BrokenEditBot(FakeBot):
+    """Правка сообщений невозможна (сообщение удалено/недоступно)."""
+
+    async def edit_message_text(self, text, chat_id, message_id, **kwargs):
+        raise RuntimeError("message can't be edited")
+
+
+async def test_lobby_refresh_reposts_when_edit_broken():
+    """Если окно набора не редактируется — публикуется новое, а не тишина."""
+    service = make_service()
+    bot = BrokenEditBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None)
+        lobby_sends = [t for c, t in bot.sent if c == CHAT]
+        assert len(lobby_sends) == 1
+        await service.join(bot, CHAT, 3001, "Игрок", None)
+        lobby_sends = [t for c, t in bot.sent
+                       if c == CHAT and "Набор" in t]
+        assert len(lobby_sends) == 2              # окно перепубликовано
+        assert "<b>2</b>/15" in lobby_sends[1]    # счётчик свежий
+        # id нового окна (1 — исходное, 2 — ЛС-проба, 3 — перепубликация)
+        assert service._lobby_msg[CHAT] == 3
+        assert len(service.get_game(CHAT).players) == 2
+    finally:
+        await service.shutdown()
+
+
+async def test_stop_removes_lobby_keyboard():
+    """После /sm stop кнопка «Вступить» на старом окне снимается."""
+    service = make_service()
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None)
+        first_id = service._lobby_msg[CHAT]
+        await service.stop(bot, CHAT)
+        assert service._lobby_msg.get(CHAT) is None
+        closed = [(mid, text, markup)
+                  for (c, mid, text), markup
+                  in zip(bot.edited, bot.edited_markup, strict=True)
+                  if c == CHAT and mid == first_id]
+        assert closed and closed[-1][1].startswith("🛑")
+        assert closed[-1][2] is None               # клавиатура снята
+    finally:
+        await service.shutdown()
+
+
+async def test_join_button_answers_alert_even_on_error():
+    """Ошибка входа по кнопке — видимый алерт, а не «тихое кручение»."""
+    from types import SimpleNamespace
+
+    from src.bot.handlers.senseimafia import sm_callback
+
+    service = make_service()
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    service.join = boom  # type: ignore[method-assign]
+    container = SimpleNamespace(senseimafia_service=service)
+
+    class CB:
+        data = f"sm:{CHAT}:j:0"
+        message = SimpleNamespace(chat=SimpleNamespace(id=CHAT))
+        from_user = SimpleNamespace(id=3001, full_name="X", username=None)
+
+        def __init__(self):
+            self.answers = []
+
+        async def answer(self, text=None, show_alert=False):
+            self.answers.append((text, show_alert))
+
+    cb = CB()
+    await sm_callback(cb, container=container, bot=FakeBot())
+    assert cb.answers, "кнопка обязана получить ответ"
+    text, alert = cb.answers[0]
+    assert alert is True
+    assert "Ошибка" in text
+
+
+async def test_join_button_success_is_alert_and_updates_window():
+    from types import SimpleNamespace
+
+    from src.bot.handlers.senseimafia import sm_callback
+
+    service = make_service()
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None)
+        container = SimpleNamespace(senseimafia_service=service)
+
+        class CB:
+            data = f"sm:{CHAT}:j:0"
+            message = SimpleNamespace(chat=SimpleNamespace(id=CHAT))
+            from_user = SimpleNamespace(id=3001, full_name="Игрок",
+                                        username="player")
+
+            def __init__(self):
+                self.answers = []
+
+            async def answer(self, text=None, show_alert=False):
+                self.answers.append((text, show_alert))
+
+        cb = CB()
+        await sm_callback(cb, container=container, bot=bot)
+        text, alert = cb.answers[0]
+        assert alert is True
+        assert "присоединились" in text
+        assert len(service.get_game(CHAT).players) == 2
+        # Окно набора перерисовано (правкой) со счётчиком 2.
+        assert any("Набор" in t and "<b>2</b>/15" in t
+                   for c, _, t in bot.edited if c == CHAT)
+    finally:
+        await service.shutdown()
