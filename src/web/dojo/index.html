@@ -19,7 +19,13 @@
     <main id="app" class="phase-ready">
       <div id="boot" class="boot">
         <div class="boot-art" aria-hidden="true">
-          <img class="boot-hero" src="/miniapp/dojo/assets/boot-katana.jpg" alt="" />
+          <img
+            class="boot-hero"
+            src="/miniapp/dojo/assets/boot-katana.jpg"
+            alt=""
+            fetchpriority="high"
+            decoding="async"
+          />
           <span class="boot-aura aura-a"></span>
           <span class="boot-aura aura-b"></span>
           <span class="boot-aura aura-c"></span>
@@ -101,6 +107,9 @@
         src="/miniapp/dojo/assets/sensei.webp"
         alt="Сенсей в тёмном кибер-додзё перед зелёным энсо"
         data-i18n-alt="Сенсей в тёмном кибер-додзё перед зелёным энсо"
+        loading="eager"
+        decoding="async"
+        fetchpriority="low"
       />
       <div class="shade" aria-hidden="true"></div>
 

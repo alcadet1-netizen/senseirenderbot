@@ -1768,6 +1768,15 @@
     return Math.min(99.9, Math.max(0, miningProgress() * 100));
   }
 
+  // Узел таймера в карточке ускорения не меняется, а paintBoost вызывается
+  // из tick() четыре раза в секунду. Кэшируем ссылку и последнее записанное
+  // значение: лишняя запись в DOM каждый тик — это лишний layout на слабых
+  // устройствах. querySelector тоже убран из горячего пути.
+  let boostCardTimerNode = null;
+  let boostCardTimerText = null;
+  let boostTimerText = null;
+  let boostTimerLabel = null;
+
   function paintBoost() {
     const pill = $("boost-pill");
     const timer = $("boost-timer");
@@ -1775,19 +1784,32 @@
     const until = Number(model.boost_until) * 1000;
     const left = Math.max(0, until - serverNow());
     const active = Boolean(initData() && until > serverNow());
-    const cardTimer = document.querySelector("[data-boost-timer]");
-    if (cardTimer) {
-      cardTimer.textContent = left
+    if (boostCardTimerNode === null) {
+      boostCardTimerNode = document.querySelector("[data-boost-timer]") || false;
+    }
+    if (boostCardTimerNode) {
+      const text = left
         ? t("АКТИВЕН · {time}", { time: clock(left) })
         : t("1 ЧАС");
+      if (text !== boostCardTimerText) {
+        boostCardTimerText = text;
+        boostCardTimerNode.textContent = text;
+      }
     }
-    pill.hidden = !active;
+    // pill.hidden должен быть противоположен active. Пишем только при
+    // расхождении, чтобы не трогать DOM на каждом тике.
+    if (pill.hidden !== !active) pill.hidden = !active;
     if (!active) return;
-    timer.textContent = clock(left);
-    pill.setAttribute(
-      "aria-label",
-      t("Скорость +50% · осталось {time}", { time: clock(left) }),
-    );
+    const timerText = clock(left);
+    if (timerText !== boostTimerText) {
+      boostTimerText = timerText;
+      timer.textContent = timerText;
+    }
+    const label = t("Скорость +50% · осталось {time}", { time: timerText });
+    if (label !== boostTimerLabel) {
+      boostTimerLabel = label;
+      pill.setAttribute("aria-label", label);
+    }
   }
 
   function paintMiningHint() {
@@ -2031,7 +2053,13 @@
     const button = $("action");
     const labelNode = $("action-label");
     const iconNode = $("orb-icon");
-    iconNode.innerHTML = ICONS[icon] || ICONS.pickaxe;
+    // innerHTML на каждом render() пересоздавал SVG: иконка исчезала на
+    // кадр и появлялась снова (заметно при наборе энергии и возврате в
+    // приложение). Собираем разметку только при смене иконки.
+    if (iconNode.dataset.icon !== icon) {
+      iconNode.innerHTML = ICONS[icon] || ICONS.pickaxe;
+      iconNode.dataset.icon = icon;
+    }
     iconNode.classList.toggle("is-hidden", timer);
     iconNode.setAttribute("aria-hidden", timer ? "true" : "false");
     labelNode.textContent = label;
@@ -2046,6 +2074,66 @@
     button.setAttribute("aria-label", `${label}. ${sub}`);
   }
 
+  // toLocaleTimeString стоит ~70 мкс на вызов — в 150 раз дороже обычного
+  // форматирования числа. В render() он считался при каждом обновлении и
+  // на слабых телефонах давал заметный лаг. Значение зависит только от
+  // времени окончания цикла, поэтому кэшируем по этому ключу.
+  // Тот же приём для дробного баланса в профиле: maximumFractionDigits
+  // включает полный Intl-путь форматирования. Баланс меняется редко,
+  // поэтому держим результат по паре «значение + язык».
+  let profileBalanceKey = null;
+  let profileBalanceText = "";
+  function profileBalanceLabel() {
+    const key = `${model?.balance}|${locale()}`;
+    if (key === profileBalanceKey) return profileBalanceText;
+    profileBalanceKey = key;
+    profileBalanceText = coinExact(model?.balance);
+    return profileBalanceText;
+  }
+
+  // Дробные «часы на полной скорости» пересчитываются в render() каждый
+  // раз, но зависят только от энергии и длительности цикла. Кэшируем
+  // готовые строки, чтобы не гонять Intl по 4 раза в секунду.
+  let rateHintKey = null;
+  let rateHintText = "";
+  function rateHint(duration) {
+    const key = `${energyValue()}|${duration}|${locale()}`;
+    if (key === rateHintKey) return rateHintText;
+    rateHintKey = key;
+    const full = Math.min(duration, energyValue() / (model?.energy_per_hour || 100));
+    rateHintText = t("{full} ч на полной скорости", { full: coinExact(full) }) +
+      (full < duration ? t(" · {slow} ч на 10%", { slow: coinExact(duration - full) }) : "");
+    return rateHintText;
+  }
+
+  // Дата последнего автосбора тоже форматируется через Intl; меняется
+  // только при новом сборе, поэтому держим последнее значение.
+  let autoLastKey = null;
+  let autoLastText = "—";
+  function autoLastLabel() {
+    const at = model?.last_auto_collect_at;
+    const key = `${at}|${locale()}`;
+    if (key === autoLastKey) return autoLastText;
+    autoLastKey = key;
+    autoLastText = at ? new Date(at * 1000).toLocaleString(locale()) : "—";
+    return autoLastText;
+  }
+
+  let collectTimeKey = null;
+  let collectTimeText = "";
+  function collectTimeLabel() {
+    const at = model?.finish_at;
+    const key = `${at}|${locale()}`;
+    if (key === collectTimeKey) return collectTimeText;
+    collectTimeKey = key;
+    collectTimeText = at
+      ? new Date(at * 1000).toLocaleTimeString(locale(), {
+          hour: "2-digit", minute: "2-digit", hour12: false,
+        })
+      : "";
+    return collectTimeText;
+  }
+
   function render() {
     paintMotionControl();
     const adminOpen = $("admin-open");
@@ -2054,20 +2142,29 @@
       if (!model?.is_admin) $("admin-panel").hidden = true;
     }
     const current = phase();
-    app.classList.remove(
-      "phase-ready",
-      "phase-mining",
-      "phase-done",
-      "phase-offline",
-      "phase-loading",
-    );
-    app.classList.add(current);
+    // Раньше здесь снимались ВСЕ классы фаз и сразу навешивался текущий.
+    // Для браузера это два изменения атрибута class, и каждое заново
+    // запускает CSS-анимации, привязанные к .phase-mining / .phase-done
+    // (пульс ореола, кольцо, искры). Пока экран не менялся, анимации
+    // сбрасывались на первом кадре — это и выглядело как мерцание,
+    // заметное на слабых устройствах. Теперь класс трогаем только при
+    // реальной смене фазы.
+    if (!app.classList.contains(current)) {
+      app.classList.remove(
+        "phase-ready",
+        "phase-mining",
+        "phase-done",
+        "phase-offline",
+        "phase-loading",
+      );
+      app.classList.add(current);
+    }
 
     const balance = initData() ? coin(model?.balance) : "—";
     $("balance").textContent = balance;
     $("balance").classList.toggle("balance-long", balance.length >= 10);
     $("balance").classList.toggle("balance-extra-long", balance.length >= 15);
-    $("profile-balance").textContent = initData() ? `${coinExact(model?.balance)} Coin` : "—";
+    $("profile-balance").textContent = initData() ? `${profileBalanceLabel()} Coin` : "—";
     $("profile-reward").textContent = `${coin(model?.reward)} Coin`;
     $("profile-rate").textContent =
       `${coin(model?.base_rate)} ${t("Coin / ч")}`;
@@ -2075,7 +2172,7 @@
     $("profile-energy-permanent").textContent = coin(model?.permanent_energy_max ?? model?.energy_max);
     $("profile-auto").textContent = model?.auto_collect ? (model.auto_waiting ? t("Ожидает выплаты") : t("ВКЛ")) : t("ВЫКЛ");
     $("auto-history").hidden = !model?.auto_collect;
-    $("auto-last").textContent = model?.last_auto_collect_at ? new Date(model.last_auto_collect_at * 1000).toLocaleString(locale()) : "—";
+    $("auto-last").textContent = autoLastLabel();
     paintEnergy(energyValue());
     paintBoost();
     paintBurn();
@@ -2134,7 +2231,7 @@
       paintAction(
         "pickaxe",
         clock(remaining()),
-        t("СБОР В {time}", {time: new Date(model.finish_at * 1000).toLocaleTimeString(locale(), {hour: "2-digit", minute: "2-digit", hour12: false})}),
+        t("СБОР В {time}", {time: collectTimeLabel()}),
         true,
         true,
       );
@@ -2169,9 +2266,7 @@
     );
     status.textContent = t("СЕНСЕЙ ГОТОВ");
     const duration = (model.cycle_seconds || 10800) / 3600;
-    const full = Math.min(duration, energyValue() / (model.energy_per_hour || 100));
-    hint.textContent = t("{full} ч на полной скорости", { full: coinExact(full) }) +
-      (full < duration ? t(" · {slow} ч на 10%", { slow: coinExact(duration - full) }) : "");
+    hint.textContent = rateHint(duration);
   }
 
   function tick() {
@@ -2331,7 +2426,9 @@
   function bootFirstModel() {
     if (bootFinished) return;
     // The app is already interactive under the fading splash: a player can
-    // tap the orb even while the last smoke animation finishes.
+    // tap the orb even while the last smoke animation finishes. Слой больше
+    // не перехватывает тапы (pointer-events: none), поэтому тап доходит до
+    // интерфейса, а не «теряется в сплэше».
     if (bootEl) bootEl.classList.add("is-ready");
     bootSetGoal(58, t("ЗАГРУЗКА…"));
   }
@@ -2340,14 +2437,26 @@
     if (bootFinished || !bootEl) return;
     bootFinished = true;
     bootProgress = 100;
+    if (bootPulseTimer) window.clearInterval(bootPulseTimer);
+    bootPulseTimer = null;
     paintBoot();
     bootEl.classList.add("is-ready");
     if (bootPulseTimer) window.clearInterval(bootPulseTimer);
+    // Затухание запускается после паузы, а слой снимается из раскладки
+    // только когда fade полностью закончился. Раньше `hidden` ставился
+    // через 650 мс от старта, то есть ПОСЕРЕДИНЕ 550-мс анимации: сплэш
+    // исчезал рывком, и под ним на кадр был виден ещё не отрисованный
+    // интерфейс. Это и читалось как «мерцание на загрузке».
     window.setTimeout(() => {
       bootEl.classList.add("is-done");
-      window.setTimeout(() => {
+      const done = () => {
         bootEl.hidden = true;
-      }, 650);
+        bootEl.removeEventListener("transitionend", done);
+      };
+      bootEl.addEventListener("transitionend", done);
+      // Страховка: если transition не сработал (сниженные эффекты, старый
+      // WebView), снимаем слой по таймеру всё равно.
+      window.setTimeout(done, 700);
     }, 320);
   }
 
@@ -2482,9 +2591,17 @@
     }
   }
 
+  let tasksRenderKey = "";
+
   function renderTasks(emptyText = t("ПОКА НЕТ ЗАДАНИЙ")) {
     const list = $("tasks-list");
     if (!list) return;
+    // replaceChildren() уничтожает все карточки, и на следующем кадре они
+    // собираются заново: список «прыгает» и мигает. Набор данных меняется
+    // редко, поэтому сверяем короткий ключ и выходим, если рисовать нечего.
+    const key = JSON.stringify([tasks, emptyText]);
+    if (key === tasksRenderKey) return;
+    tasksRenderKey = key;
     list.replaceChildren();
     if (!tasks.length) {
       const empty = document.createElement("p");
@@ -2847,9 +2964,18 @@
     return card;
   }
 
+  let upgradesRenderKey = "";
+
   function renderUpgrades(emptyText = t("УЛУЧШЕНИЯ НЕДОСТУПНЫ")) {
     const list = $("upgrades-list");
     if (!list) return;
+    // Возврат на вкладку вызывает renderUpgrades заново; без сверки
+    // карточки пересобираются и список мигает. Ключ включает состояние
+    // покупок, занятость покупки и выбранный язык — всё, от чего зависит
+    // разметка, поэтому реальное изменение всегда перерисуется.
+    const key = JSON.stringify([upgrades, emptyText, lang, upgradeBusy]);
+    if (key === upgradesRenderKey) return;
+    upgradesRenderKey = key;
     list.replaceChildren();
     if (!upgrades) {
       const empty = document.createElement("p");
