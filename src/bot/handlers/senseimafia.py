@@ -29,6 +29,7 @@ ALIASES = {
     "stop": "stop", "стоп": "stop", "отмена": "stop", "отменить": "stop",
     "top": "top", "топ": "top",
     "me": "me", "моя": "me", "карта": "me", "мояроль": "me",
+    "stats": "stats", "статистика": "stats", "мои": "stats",
     "roles": "roles", "роли": "roles", "роль": "roles",
     "rules": "rules", "правила": "rules",
     "help": "help", "помощь": "help", "хелп": "help",
@@ -115,11 +116,17 @@ async def cmd_sm(message: Message, command: CommandObject,
         await message.answer(reply)
         return
 
+    # Личная статистика — из любого чата (один find_one по _id).
+    if action == "stats":
+        await message.answer(await service.my_stats_text(user.id))
+        return
+
     # Игровые подкоманды работают только в группе.
     if not in_group:
         await message.answer(
             "Эта команда работает в игровом чате. Здесь доступны: "
-            "/sm roles, /sm rules, /sm top, /sm me, /sm status."
+            "/sm roles, /sm rules, /sm top, /sm me, /sm status, "
+            "/sm stats."
         )
         return
 

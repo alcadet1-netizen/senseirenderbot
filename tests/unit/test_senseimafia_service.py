@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 
+from aiogram.exceptions import TelegramForbiddenError
+from aiogram.methods import SendChatAction
+
 from src.domain import senseimafia as sm
 from src.services.senseimafia_service import (
     SenseiMafiaService,
@@ -13,6 +16,14 @@ from src.services.senseimafia_service import (
 )
 
 CHAT = -1005550001
+
+
+def _forbidden(chat_id: int) -> TelegramForbiddenError:
+    """Как Telegram отвечает, когда ЛС игроку закрыты."""
+    return TelegramForbiddenError(
+        method=SendChatAction(chat_id=chat_id, action="typing"),
+        message="Forbidden: bot can't initiate conversation with user",
+    )
 
 
 class FakeMessage:
@@ -36,6 +47,11 @@ class FakeBot:
         self._seq += 1
         self.sent.append((chat_id, text))
         return FakeMessage(self._seq)
+
+    async def send_chat_action(self, chat_id, action, **kwargs):
+        if chat_id in self.fail_users:
+            raise _forbidden(chat_id)
+        return True
 
     async def edit_message_text(self, text, chat_id, message_id, **kwargs):
         self.edited.append((chat_id, message_id, text))
@@ -628,5 +644,61 @@ async def test_join_button_success_is_alert_and_updates_window():
         # Окно набора перерисовано (правкой) со счётчиком 2.
         assert any("Набор" in t and "<b>2</b>/15" in t
                    for c, _, t in bot.edited if c == CHAT)
+    finally:
+        await service.shutdown()
+
+
+# --------------------------------------------------------------------------
+# Старт: тихая проверка ЛС — без карточки не играют, набор не рвётся
+# --------------------------------------------------------------------------
+
+async def test_start_prunes_unreachable_and_reopens_lobby():
+    """ЛС закрылись после входа: игрок выбывает ДО раздачи, а при
+    нехватке людей набор продолжается, а не падает."""
+    service = make_service()
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Орг", None)
+        for uid in (3001, 3002, 3003, 3004):
+            await service.join(bot, CHAT, uid, f"I{uid}", None)
+        assert len(service.get_game(CHAT).players) == 5
+        # ЛС закрылись ПОСЛЕ успешного входа.
+        bot.fail_users.add(3004)
+
+        reply = await service.start_now(bot, CHAT, 3000)
+        game = service.get_game(CHAT)
+        assert game.phase is sm.Phase.LOBBY              # старт отменён
+        assert all(p.user_id != 3004 for p in game.players)
+        assert len(game.players) == 4
+        assert "отменён" in reply
+
+        texts = [t for c, t in bot.sent if c == CHAT]
+        assert any("Без ЛС не играют" in t for t in texts)
+        assert any("Старт отменён" in t for t in texts)
+        # Набор продолжается: следящая задача и окно на месте.
+        assert CHAT in service._lobby_tasks
+        assert not service._lobby_tasks[CHAT].done()
+        assert service._lobby_msg.get(CHAT) is not None
+    finally:
+        await service.shutdown()
+
+
+async def test_start_proceeds_after_prune_when_enough():
+    service = make_service()
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Орг", None)
+        for uid in range(3001, 3006):          # 6 игроков
+            await service.join(bot, CHAT, uid, f"I{uid}", None)
+        bot.fail_users.add(3005)               # ЛС закрылись после входа
+
+        reply = await service.start_now(bot, CHAT, 3000)
+        assert "запущена" in reply
+        game = service.get_game(CHAT)
+        assert all(p.user_id != 3005 for p in game.players)
+        assert len(game.players) == 5          # MIN — по краю, старт идёт
+        cards = [t for _, t in bot.sent if "Игра начинается" in t]
+        assert len(cards) == 5                 # карточки только оставшимся
+        await _wait_phase(game, sm.Phase.NIGHT)
     finally:
         await service.shutdown()

@@ -23,6 +23,7 @@ import time
 from dataclasses import dataclass
 
 from aiogram import Bot
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 from pymongo import UpdateOne
 
@@ -97,6 +98,7 @@ def help_text() -> str:
         "• /sm rules — правила, фазы и условия победы\n"
         "• /sm status — текущая игра (можно из ЛС бота)\n"
         "• /sm me — повторно прислать свою роль в ЛС\n"
+        "• /sm stats — ваша статистика: победы, любимая роль\n"
         "• /sm stop — отменить игру (организатор или админ)\n"
         "• /sm top — таблица лидеров\n\n"
         "Игра идёт по очереди: " + sm.premium("🌙") +
@@ -460,8 +462,57 @@ class SenseiMafiaService:
     # ------------------------------------------------------------------
 
     async def _begin(self, bot: Bot, game: sm.Game) -> str:
-        """Раздать роли, отправить карточки, запустить игровой цикл."""
-        await self._close_lobby_msg(bot, game.chat_id,
+        """ЛС-гейт, раздача ролей и запуск игрового цикла."""
+        chat_id = game.chat_id
+
+        # 1. Тихая проверка ЛС (sendChatAction — без видимых сообщений).
+        #    Без карточки игрок не сможет ходить ночью, поэтому недоступные
+        #    выбывают ДО раздачи: колода и победные условия не ломаются.
+        #    Сценарий реальный: ЛС закрылись между входом и стартом.
+        dropped: list[sm.Player] = []
+        for player in list(game.players):
+            try:
+                await bot.send_chat_action(player.user_id, "typing")
+                player.dm_ok = True
+            except (TelegramForbiddenError, TelegramBadRequest):
+                # Постоянный отказ (ЛС закрыты/заблокированы) — выбывает.
+                player.dm_ok = False
+                dropped.append(player)
+            except Exception as exc:
+                # Сетевой сбой не должен выкидывать игрока: карточку
+                # доставим отдельно, при неудаче есть /sm me.
+                player.dm_ok = True
+                logger.warning(
+                    "senseimafia: dm probe failed for %s: %s",
+                    player.user_id, exc)
+        if dropped:
+            names = ", ".join(_seat_label(p) for p in dropped)
+            for player in dropped:
+                sm.remove_player(game, player.user_id)  # фаза ещё LOBBY
+            await self._say(
+                bot, chat_id,
+                f"🚫 Без ЛС не играют: {names}. "
+                "Откройте личку бота (/start) и вступите заново.",
+            )
+            await self._save(game)
+
+        # 2. После проверки недостаточно игроков — набор продолжается.
+        if len(game.players) < sm.MIN_PLAYERS:
+            await self._say(
+                bot, chat_id,
+                f"⏸ Старт отменён: после проверки ЛС осталось "
+                f"{len(game.players)} из {sm.MIN_PLAYERS} нужных. "
+                "Набор продолжается.",
+            )
+            # Вызывающие уже отменили старое окно набора — следим заново.
+            self._lobby_tasks[chat_id] = asyncio.create_task(
+                self._lobby_watch(bot, chat_id))
+            await self._refresh_lobby(bot, game)
+            return (f"Старт отменён: нужно минимум {sm.MIN_PLAYERS} "
+                    "игроков с открытыми ЛС.")
+
+        # 3. Окно закрыто, роли разданы.
+        await self._close_lobby_msg(bot, chat_id,
                                     "🥷 Набор закрыт. Роли разданы!")
         sm.start_game(game, rng=self._rng)
         await self._save(game)
@@ -473,15 +524,16 @@ class SenseiMafiaService:
                 f"🥷 <b>Игра начинается!</b>\n"
                 f"Вы за столом: <b>#{player.seat}</b>\n\n"
                 f"{card}\n{team}\n\n"
-                f"Наступит ночь — держите ЛС открытым."
+                f"Наступит ночь — держите ЛС открытым. "
+                "Карточка не пришла? /sm me."
             )
             await self._dm(bot, player.user_id, text)
 
         await self._say(
             bot, game.chat_id,
             f"🥷 <b>Игра началась!</b> Игроков: {len(game.players)}. "
-            "Роли отправлены в ЛС. Наступает " + sm.premium("🌙") +
-            " первая ночь…",
+            "Роли отправлены в ЛС (не пришла — /sm me). Наступает " +
+            sm.premium("🌙") + " первая ночь…",
         )
         self._event(game.chat_id).clear()
         self._tasks[game.chat_id] = asyncio.create_task(self._run(bot, game.chat_id))
@@ -1153,6 +1205,39 @@ class SenseiMafiaService:
         if game is None:
             return "Активной игры нет. /sm start — открыть набор в чате."
         return self.status_text(game.chat_id)
+
+    async def my_stats_text(self, user_id: int) -> str:
+        """Личная статистика (/sm stats): один find_one по _id — дёшево
+        для Mongo M0; счётчики ролей накапливает _record_stats."""
+        if self.db is None:
+            return "📊 Статистика пока недоступна."
+        try:
+            doc = await self.db.senseimafia_stats.find_one({"_id": user_id})
+        except Exception as exc:
+            logger.warning("senseimafia: my stats failed: %s", exc)
+            return "📊 Статистика пока недоступна."
+        if not doc:
+            return ("Пока ни одной игры — начните: /sm start "
+                    "(в игровом чате).")
+        games = int(doc.get("games") or 0)
+        wins = int(doc.get("wins") or 0)
+        winrate = round(wins * 100 / games) if games else 0
+        roles = doc.get("roles") or {}
+        best = ""
+        if roles:
+            key, count = max(roles.items(), key=lambda kv: kv[1])
+            try:
+                spec = sm.ROLE_SPECS[sm.Role(key)]
+                best = (f"\n🎱 Частая роль: {spec.emoji} {spec.title} "
+                        f"— {count} игр")
+            except (ValueError, KeyError):
+                pass  # неизвестная роль из старых данных — без блока
+        return (
+            f"📊 <b>Ваша статистика SENSEI MAFIA</b>\n"
+            f"Игр: <b>{games}</b> · Побед: <b>{wins}</b> "
+            f"(<b>{winrate}%</b>){best}\n\n"
+            f"Таблица лидеров: /sm top"
+        )
 
     async def stop(self, bot: Bot, chat_id: int) -> str:
         game = self._games.get(chat_id)

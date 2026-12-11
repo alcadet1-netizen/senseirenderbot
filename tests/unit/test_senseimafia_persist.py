@@ -39,6 +39,9 @@ class FakeBot:
         self.sent.append((chat_id, text))
         return FakeMessage(self._seq)
 
+    async def send_chat_action(self, chat_id, action, **kwargs):
+        return True
+
     async def edit_message_text(self, text, chat_id, message_id, **kwargs):
         pass
 
@@ -97,12 +100,23 @@ class FakeStatsCol:
         self._docs = list(docs)
         self.fail = fail
         self.find_calls = 0
+        self.find_one_calls = 0
 
     def find(self, flt):
         self.find_calls += 1
         if self.fail:
             raise RuntimeError("mongo down")
         return FakeSortCursor(self._docs)
+
+    async def find_one(self, flt):
+        self.find_one_calls += 1
+        if self.fail:
+            raise RuntimeError("mongo down")
+        _id = flt.get("_id")
+        for doc in self._docs:
+            if doc.get("_id") == _id:
+                return dict(doc)
+        return None
 
 
 def make_service(**timing) -> SenseiMafiaService:
@@ -667,3 +681,25 @@ async def test_top_text_medals_for_podium():
     assert "🥈" in lines[2] and "tg://emoji?id=" in lines[2]
     assert "🥉" in lines[3] and "tg://emoji?id=" in lines[3]
     assert lines[4].startswith("4.")              # с 4-го — обычные цифры
+
+
+async def test_my_stats_text_personal_record():
+    """Личная статистика: один find_one по _id, частая роль из счётчиков."""
+    stats = FakeStatsCol(docs=[
+        {"_id": 7, "name": "A", "username": "", "wins": 3, "games": 5,
+         "roles": {"sensei": 3, "bonsai": 2}},
+    ])
+    service = make_service()
+    service.db = SimpleNamespace(senseimafia_stats=stats)
+    text = await service.my_stats_text(7)
+    assert "Игр: <b>5</b>" in text and "Побед: <b>3</b>" in text
+    assert "60%" in text
+    assert "Сенсей" in text                    # частая роль
+    assert stats.find_one_calls == 1           # ровно один индексный read
+
+    assert "ни одной" in await service.my_stats_text(999)
+    service.db = SimpleNamespace(
+        senseimafia_stats=FakeStatsCol(fail=True))
+    assert "недоступна" in await service.my_stats_text(7)
+    service.db = None
+    assert "недоступна" in await service.my_stats_text(7)
