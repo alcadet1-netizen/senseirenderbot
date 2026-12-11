@@ -473,3 +473,180 @@ async def test_outgoing_helpers_route_through_backoff(monkeypatch):
         assert calls.count("send_message") >= 2
     finally:
         await service.shutdown()
+
+
+# --------------------------------------------------------------------------
+# Рестарт в окне вето: Даймё успевает ответить после перезапуска
+# --------------------------------------------------------------------------
+
+async def test_restore_veto_stage_daimyo_can_still_veto():
+    col = FakeGamesCol()
+    old = make_service()
+    roles = [sm.Role.SHOGUN, sm.Role.RONIN, sm.Role.DAIMYO, sm.Role.SENSEI,
+             sm.Role.SAMURAI, sm.Role.BONSAI]
+    game = make_game(old, roles)
+    game.phase = sm.Phase.DAY
+    game.cycle = 1
+    game.day_stage = "veto"
+    victim = next(p for p in game.players if p.role is sm.Role.BONSAI)
+    daimyo = next(p for p in game.players if p.role is sm.Role.DAIMYO)
+    game.votes = {p.user_id: victim.seat for p in game.players}
+    doc = sm.game_to_doc(game)
+    doc["updated_at"] = time.time()
+    col.docs[CHAT] = doc
+
+    bot = FakeBot()
+    service = make_service(veto=3600.0)  # ждём ответа Даймё
+    service.games_col = col
+    try:
+        restored = await service.restore(bot)
+        assert restored == 1
+        # Свежий вопрос вето дошёл до Даймё.
+        assert await _wait(lambda: any("Отменить результат" in t
+                                       for _, t in bot.sent))
+        reply = await service.on_callback(bot, chat_id=CHAT, code="t",
+                                          arg=1, user_id=daimyo.user_id)
+        assert "отменено" in reply
+        assert await _wait(lambda: any("Даймё отменил" in t
+                                       for _, t in bot.sent), timeout=5.0)
+        resumed = service.get_game(CHAT)
+        lynched = next(p for p in resumed.players
+                       if p.user_id == victim.user_id)
+        assert lynched.alive                     # казнь отменена
+        assert resumed.day_stage == ""
+        # После вето Даймё становится мирным жителем — ищем по исходной роли.
+        resumed_daimyo = next(p for p in resumed.players
+                              if p.original_role is sm.Role.DAIMYO)
+        assert resumed_daimyo.veto_used          # вето израсходовано
+        assert resumed_daimyo.role is not sm.Role.DAIMYO
+    finally:
+        await service.shutdown()
+
+
+# --------------------------------------------------------------------------
+# Отказы не должны ронять игру (Mongo и чат могут быть недоступны)
+# --------------------------------------------------------------------------
+
+class BrokenGamesCol:
+    async def update_one(self, *args, **kwargs):
+        raise RuntimeError("mongo down")
+
+    async def delete_one(self, *args, **kwargs):
+        raise RuntimeError("mongo down")
+
+    def find(self, flt):
+        return FakeCursor([])
+
+
+async def test_snapshot_write_failure_does_not_break_game():
+    service = make_service()
+    service.games_col = BrokenGamesCol()
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None)
+        assert service.get_game(CHAT) is not None
+        reply = await service.join(bot, CHAT, 3001, "Игрок", None)
+        assert "присоединились" in reply
+        await service.stop(bot, CHAT)
+        assert service.get_game(CHAT) is None
+    finally:
+        await service.shutdown()
+
+
+class DeadBot(FakeBot):
+    async def send_message(self, chat_id, text, **kwargs):
+        raise RuntimeError("chat not found")
+
+
+async def test_restore_send_failure_keeps_snapshot_unresumed():
+    col = FakeGamesCol()
+    game = sm.create_game(CHAT, 1)
+    sm.add_player(game, 1, "A", None)
+    game.phase = sm.Phase.NIGHT
+    game.cycle = 1
+    doc = sm.game_to_doc(game)
+    doc["updated_at"] = time.time()
+    col.docs[CHAT] = doc
+
+    service = make_service()
+    service.games_col = col
+    try:
+        restored = await service.restore(DeadBot())
+        assert restored == 0
+        assert service.get_game(CHAT) is None   # в память не тащим
+        assert CHAT in col.docs                 # снимок ждёт retry/stale
+    finally:
+        await service.shutdown()
+
+
+# --------------------------------------------------------------------------
+# Удобство: /sm me, статус с этапом, текущий ход в подсказке ночи
+# --------------------------------------------------------------------------
+
+async def test_send_my_role_card_and_lobby_guard():
+    service = make_service()
+    bot = FakeBot()
+    try:
+        assert "не участвуете" in await service.send_my_role(bot, 999)
+
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None)
+        assert "роли раздаются" in await service.send_my_role(bot, 3000)
+
+        for uid in range(3001, 3006):
+            await service.join(bot, CHAT, uid, f"I{uid}", None)
+        await service.start_now(bot, CHAT, 3000)
+        game = service.get_game(CHAT)
+        assert await _wait(lambda: game.phase is sm.Phase.NIGHT)
+
+        target = game.players[2]
+        reply = await service.send_my_role(bot, target.user_id)
+        assert "отправлена в ЛС" in reply
+        spec = sm.ROLE_SPECS[target.role]
+        card_msgs = [t for uid, t in bot.sent if uid == target.user_id]
+        assert any(spec.title in t for t in card_msgs)
+        assert any("Сейчас: ночь" in t for t in card_msgs)
+    finally:
+        await service.shutdown()
+
+
+def test_status_shows_phase_and_stage():
+    service = make_service()
+    game = make_game(service, ROSTER)
+    assert "набор" in service.status_text(CHAT)
+
+    game.phase = sm.Phase.NIGHT
+    game.cycle = 2
+    text = service.status_text(CHAT)
+    assert "ночь 2" in text and "ждём ходы" in text
+
+    game.phase = sm.Phase.DAY
+    game.day_stage = "vote"
+    text = service.status_text(CHAT)
+    assert "день 2" in text and "голосование" in text
+    # Статус из ЛС бота находит партию игрока без Mongo.
+    uid = game.players[0].user_id
+    assert "голосование" in service.status_for_user(uid)
+    assert "нет" in service.status_for_user(424242)
+
+
+def test_night_prompt_shows_current_choice():
+    service = make_service()
+    game = make_game(service, ROSTER)
+    game.phase = sm.Phase.NIGHT
+    game.cycle = 1
+    samurai = next(p for p in game.players if p.role is sm.Role.SAMURAI)
+    sensei = next(p for p in game.players if p.role is sm.Role.SENSEI)
+    target = next(p for p in game.players if p is not samurai)
+
+    ok, _ = sm.submit_night(game, samurai.user_id, sm.NightKind.PROTECT,
+                            target.seat)
+    assert ok
+    prompt = service._night_prompt(game, samurai)
+    assert prompt is not None
+    assert "Ваш ход" in prompt[0] and f"#{target.seat}" in prompt[0]
+    assert "можно изменить" in prompt[0]
+
+    # У еще не сделавшего хода строки про выбор нет.
+    other = service._night_prompt(game, sensei)
+    assert other is not None
+    assert "Ваш ход" not in other[0]

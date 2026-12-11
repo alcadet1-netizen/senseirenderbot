@@ -28,6 +28,7 @@ ALIASES = {
     "status": "status", "статус": "status",
     "stop": "stop", "стоп": "stop", "отмена": "stop", "отменить": "stop",
     "top": "top", "топ": "top",
+    "me": "me", "моя": "me", "карта": "me", "мояроль": "me",
     "roles": "roles", "роли": "roles", "роль": "roles",
     "rules": "rules", "правила": "rules",
     "help": "help", "помощь": "help", "хелп": "help",
@@ -101,11 +102,24 @@ async def cmd_sm(message: Message, command: CommandObject,
         await message.answer(await service.top_text())
         return
 
+    # Роль секретна: /sm me всегда отвечает карточкой в ЛС, из любого чата.
+    if action == "me":
+        await message.answer(await service.send_my_role(bot, user.id))
+        return
+
+    # Статус доступен и из ЛС бота — показывает партию, в которой состоит
+    # игрок (без Mongo: читается из памяти сервиса).
+    if action == "status":
+        reply = (service.status_text(message.chat.id) if in_group
+                 else service.status_for_user(user.id))
+        await message.answer(reply)
+        return
+
     # Игровые подкоманды работают только в группе.
     if not in_group:
         await message.answer(
             "Эта команда работает в игровом чате. Здесь доступны: "
-            "/sm roles, /sm rules, /sm top."
+            "/sm roles, /sm rules, /sm top, /sm me, /sm status."
         )
         return
 
@@ -121,8 +135,6 @@ async def cmd_sm(message: Message, command: CommandObject,
         reply = await service.leave(bot, chat_id, user.id)
     elif action == "go":
         reply = await service.start_now(bot, chat_id, user.id)
-    elif action == "status":
-        reply = service.status_text(chat_id)
     elif action == "stop":
         game = service.get_game(chat_id)
         if game is None:

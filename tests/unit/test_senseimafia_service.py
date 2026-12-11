@@ -233,6 +233,7 @@ async def test_veto_callback_only_for_daimyo():
         service._games.pop(CHAT, None)
         game = make_game(service, daimyo_roles)
         sm.begin_day(game)
+        game.day_stage = "veto"  # ответ Даймё принимается только в окне вето
         daimyo = next(p for p in game.players if p.role is sm.Role.DAIMYO)
         reply = await service.on_callback(
             bot, chat_id=CHAT, code="t", arg=1, user_id=daimyo.user_id)
@@ -252,6 +253,8 @@ async def test_monk_callback_sets_protection_and_wakes_loop():
     game = make_game(service, ROSTER)
     try:
         sm.begin_day(game)
+        # Сервис открывает этап Монаха (day_stage) перед его подсказкой.
+        game.day_stage = "monk"
         monk = next(p for p in game.players if p.role is sm.Role.MONK)
         target = next(p.seat for p in game.players if p is not monk)
         reply = await service.on_callback(

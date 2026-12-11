@@ -95,7 +95,8 @@ def help_text() -> str:
         "• /sm go — начать сразу (нужно от 5 игроков)\n"
         "• /sm roles — каталог всех 15 ролей\n"
         "• /sm rules — правила, фазы и условия победы\n"
-        "• /sm status — текущая игра\n"
+        "• /sm status — текущая игра (можно из ЛС бота)\n"
+        "• /sm me — повторно прислать свою роль в ЛС\n"
         "• /sm stop — отменить игру (организатор или админ)\n"
         "• /sm top — таблица лидеров\n\n"
         "Игра идёт по очереди: 🌙 ночь (способности в ЛС) → "
@@ -336,10 +337,13 @@ class SenseiMafiaService:
         if game is None or game.phase is not sm.Phase.LOBBY:
             return "Сейчас нет открытого набора. Начните: /sm start"
         # Проверяем ЛС до входа: без него игрок не сможет ходить ночью.
+        # Текст нейтральный: если набор уже полон, DM не должен врать
+        # «вы в игре».
         reachable = await self._dm(
             bot, user_id,
-            "🥷 <b>Вы в игре «Синкей-мафия»!</b>\n"
-            "Это личка бота — сюда придут ваша роль и ночные способности.",
+            "🥷 <b>Личка SENSEI MAFIA</b>\n"
+            "Сюда придут ваша роль и ночные способности. "
+            "Открытые ЛС обязательны для игры.",
         )
         if not reachable:
             return (
@@ -552,6 +556,24 @@ class SenseiMafiaService:
         title = KIND_TITLE[kind]
         lines = [f"{title}", ""]
 
+        # Текущий ход виден всегда: после перезапуска Render подсказки
+        # перевыпускаются, игрок должен понимать, что уже принято.
+        action = game.night.get(player.user_id)
+        if action is not None:
+            if action.kind is sm.NightKind.NINJA and action.target == 0:
+                choice = "воздержание"
+            elif action.target:
+                target = sm.player_by_seat(game, action.target)
+                choice = (_seat_label(target) if target
+                          else f"#{action.target}")
+            else:
+                choice = "—"
+            lines += [
+                f"✅ Ваш ход: <b>{choice}</b> — можно изменить "
+                "до конца ночи.",
+                "",
+            ]
+
         if player.role is sm.Role.KATANA_MASTER:
             roster = ", ".join(_seat_label(p) for p in sm.alive_players(game))
             lines += ["<b>Полный список участников:</b>", roster, ""]
@@ -728,7 +750,8 @@ class SenseiMafiaService:
                     bot, monk.user_id,
                     f"🧘 <b>День {game.cycle}.</b> Выберите игрока, на которого "
                     "накладывается защита: за него нельзя голосовать в этот день. "
-                    "Повторно того же игрока защитить нельзя.",
+                    "Повторно того же игрока защитить нельзя. "
+                    f"Окно: {int(self.timings.monk)} сек.",
                     InlineKeyboardMarkup(inline_keyboard=rows),
                 )
                 if offered:
@@ -779,7 +802,8 @@ class SenseiMafiaService:
                     bot, daimyo.user_id,
                     f"🏯 Город склоняется к казни #{target.seat} "
                     f"{_esc(target.label)}.\n"
-                    "Отменить результат голосования? Один раз за игру.",
+                    "Отменить результат голосования? Один раз за игру. "
+                    f"Окно: {int(self.timings.veto)} сек.",
                     InlineKeyboardMarkup(inline_keyboard=[[
                         InlineKeyboardButton(text="🏯 Отменить голосование",
                                              callback_data=f"sm:{chat_id}:t:1"),
@@ -954,12 +978,21 @@ class SenseiMafiaService:
         game = self._games.get(chat_id)
         if game is None:
             return "Активной игры нет. /sm start — открыть набор."
-        phase_title = {
-            sm.Phase.LOBBY: "набор игроков",
-            sm.Phase.NIGHT: f"ночь {game.cycle}",
-            sm.Phase.DAY: f"день {game.cycle}",
-            sm.Phase.ENDED: "завершена",
-        }[game.phase]
+        if game.phase is sm.Phase.DAY:
+            stage = {
+                "monk": "Монах выбирает защиту",
+                "vote": "идёт голосование",
+                "veto": "вето Даймё",
+                "": "подведение итогов",
+            }.get(game.day_stage, "идёт голосование")
+            phase_title = f"день {game.cycle} — {stage}"
+        else:
+            phase_title = {
+                sm.Phase.LOBBY: "набор игроков",
+                sm.Phase.NIGHT: f"ночь {game.cycle} — ждём ходы",
+                sm.Phase.DAY: f"день {game.cycle}",
+                sm.Phase.ENDED: "завершена",
+            }[game.phase]
         players = ", ".join(_seat_label(p) for p in game.players) or "—"
         alive = len(sm.alive_players(game))
         return (
@@ -968,6 +1001,59 @@ class SenseiMafiaService:
             f"Игроков: {len(game.players)} (живых: {alive})\n"
             f"У стола: {players}"
         )
+
+    def find_user_game(self, user_id: int) -> sm.Game | None:
+        """Партия, в которой участвует игрок (для /sm me и статуса из ЛС)."""
+        for game in self._games.values():
+            if any(p.user_id == user_id for p in game.players):
+                return game
+        return None
+
+    def _my_phase_line(self, game: sm.Game) -> str:
+        if game.phase is sm.Phase.LOBBY:
+            return "Сейчас: набор игроков — роли ещё не разданы."
+        if game.phase is sm.Phase.ENDED:
+            return "Игра завершена — роспись ролей уже опубликована."
+        if game.phase is sm.Phase.NIGHT:
+            return f"Сейчас: ночь {game.cycle}."
+        stage = {
+            "monk": "Монах выбирает защиту",
+            "vote": "идёт голосование",
+            "veto": "вето Даймё",
+            "": "подведение итогов",
+        }.get(game.day_stage, "голосование")
+        return f"Сейчас: день {game.cycle} — {stage}."
+
+    async def send_my_role(self, bot: Bot, user_id: int) -> str:
+        """Повторно отправить карточку роли в ЛС (/sm me)."""
+        game = self.find_user_game(user_id)
+        player = (sm.player_by_user(game, user_id)
+                  if game is not None else None)
+        if player is None:
+            return "Вы не участвуете в активной игре. Начните: /sm start"
+        if player.role is None:
+            return ("Вы в наборе, роли раздаются при старте игры. "
+                    "Подождите начала или /sm status.")
+        card = sm.role_card(player.role)
+        team = self._team_lines(game, player)
+        alive_note = "" if player.alive else " (выведен из игры)"
+        text = (
+            f"🥷 <b>Ваша роль в SENSEI MAFIA</b>\n"
+            f"За столом: <b>#{player.seat}</b>{alive_note}\n\n"
+            f"{card}{team}\n\n{self._my_phase_line(game)}"
+        )
+        ok = await self._dm(bot, user_id, text)
+        if not ok:
+            return ("📩 Не удалось отправить ЛС — откройте личку бота "
+                    "(/start) и повторите /sm me.")
+        return "✅ Карточка роли отправлена в ЛС."
+
+    def status_for_user(self, user_id: int) -> str:
+        """Статус партии игрока — работает из ЛС бота."""
+        game = self.find_user_game(user_id)
+        if game is None:
+            return "Активной игры нет. /sm start — открыть набор в чате."
+        return self.status_text(game.chat_id)
 
     async def stop(self, bot: Bot, chat_id: int) -> str:
         game = self._games.get(chat_id)
@@ -1047,10 +1133,20 @@ class SenseiMafiaService:
 
     async def _resume_active(self, bot: Bot, game: sm.Game) -> bool:
         """Ночь/день возобновляются с сохранённых ходов и этапа."""
+        if game.phase is sm.Phase.NIGHT:
+            hint = ("Подсказки по способностям перевыпущены в ЛС — "
+                    "ходы можно менять до конца ночи.")
+        else:
+            hint = {
+                "monk": "День продолжается с этапа Монаха.",
+                "vote": "Голосование открыто заново — ваши голоса сохранены.",
+                "veto": "Открыт вопрос вето Даймё.",
+                "": "День уже подведён — продолжаем.",
+            }.get(game.day_stage, "Продолжаем с текущего этапа.")
         announced = await self._say(
             bot, game.chat_id,
             "🔄 <b>Игра восстановлена после перезапуска сервера.</b>\n"
-            "Ходы сохранены — продолжаем с текущей фазы.",
+            + hint,
         )
         if announced is None:
             return False
@@ -1115,6 +1211,10 @@ class SenseiMafiaService:
                                              0 if code == "a" else arg)
 
         if code == "w":
+            # Кнопки прошлых дней протухли: ответ принимается только на
+            # своём этапе, иначе защита сработала бы посреди голосования.
+            if game.phase is not sm.Phase.DAY or game.day_stage != "monk":
+                return "Сейчас не этап Монаха."
             ok, msg = sm.submit_monk(game, user_id, arg)
             if ok:
                 self._signal(chat_id)
@@ -1201,8 +1301,8 @@ class SenseiMafiaService:
 
     async def _vote_callback(self, bot: Bot, game: sm.Game, user_id: int,
                              seat: int) -> str:
-        if game.day_stage != "vote":
-            return "Голосование уже закрыто."
+        if game.phase is not sm.Phase.DAY or game.day_stage != "vote":
+            return "Сейчас голосование не идёт."
         ok, msg = sm.cast_vote(game, user_id, seat)
         if ok:
             self._signal(game.chat_id)
@@ -1227,6 +1327,9 @@ class SenseiMafiaService:
         if (player is None or not player.alive
                 or player.role is not sm.Role.DAIMYO or player.veto_used):
             return "Вето доступно только Даймё."
+        # Протухшая кнопка из прошлого дня не должна врать «отменено».
+        if game.phase is not sm.Phase.DAY or game.day_stage != "veto":
+            return "Сейчас не окно вето."
         self._veto_answer[chat_id] = bool(arg)
         self._signal(chat_id)
         return "Голосование отменено." if arg else "Голосование оставлено в силе."
