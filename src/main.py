@@ -126,6 +126,15 @@ async def on_startup(bot: Bot, container: Container) -> None:
     if restored > 0:
         logger.info(f"✅ Restored {restored} Banzai workers")
 
+    # Восстанавливаем активные партии «Синкей-мафия» из Mongo-снимков
+    # (Render free засыпает и перезапускается — игра не должна теряться).
+    try:
+        sm_restored = await container.senseimafia_service.restore(bot)
+        if sm_restored > 0:
+            logger.info(f"✅ Restored {sm_restored} SenseiMafia games")
+    except Exception:
+        logger.warning("SenseiMafia restore failed", exc_info=True)
+
     await container.comment_campaign_service.start(bot)
     from src.services.boss_runtime import start_boss_monitor
     await start_boss_monitor(bot, container)

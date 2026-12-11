@@ -160,6 +160,9 @@ class Game:
     started_by: int
     phase: Phase = Phase.LOBBY
     cycle: int = 0                      # номер ночи/дня (1..)
+    # Этап текущего дня: "" | monk | vote | veto — по нему сервис
+    # возобновляет день после рестарта Render (см. serialize.py).
+    day_stage: str = ""
     players: list[Player] = field(default_factory=list)
 
     # --- текущая ночь ---

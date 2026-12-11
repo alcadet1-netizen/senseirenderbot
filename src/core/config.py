@@ -88,6 +88,19 @@ class Settings(BaseSettings):
     # Read-only monitoring: one projected bank read every 15 minutes.
     emission_watch_enabled: bool = Field(default=True, alias="EMISSION_WATCH_ENABLED")
 
+    # SENSEI MAFIA (/sm): длительности фаз в секундах — тюнинг через
+    # Render Dashboard без редеплоя (docs/SENSEIMAFIA.md §10).
+    senseimafia_join_seconds: float = Field(default=90.0, gt=0,
+                                             alias="SENSEIMAFIA_JOIN_SECONDS")
+    senseimafia_night_seconds: float = Field(default=150.0, gt=0,
+                                              alias="SENSEIMAFIA_NIGHT_SECONDS")
+    senseimafia_monk_seconds: float = Field(default=45.0, gt=0,
+                                             alias="SENSEIMAFIA_MONK_SECONDS")
+    senseimafia_vote_seconds: float = Field(default=60.0, gt=0,
+                                             alias="SENSEIMAFIA_VOTE_SECONDS")
+    senseimafia_veto_seconds: float = Field(default=25.0, gt=0,
+                                             alias="SENSEIMAFIA_VETO_SECONDS")
+
     # BANK
     bank_initial_coins: float = Field(default=1_000_000_000.0, alias="BANK_INITIAL_COINS")
 

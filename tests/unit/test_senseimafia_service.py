@@ -197,6 +197,9 @@ async def test_vote_callbacks_and_tally():
     game = make_game(service, ROSTER)
     try:
         sm.begin_day(game)
+        # Сервис открывает голосование на этапе «vote» — без него
+        # кнопка закрыта (защита от протухших бюллетеней после рестарта).
+        game.day_stage = "vote"
         emperor_like = game.players[0]  # голос любого игрока
         victim = game.players[3]
         reply = await service.on_callback(
@@ -342,6 +345,12 @@ async def test_full_game_night_day_vote_and_finish():
         await _wait_phase(game, sm.Phase.DAY)
         await service.on_callback(bot, chat_id=CHAT, code="w",
                                   arg=shogun.seat, user_id=monk.user_id)
+        # Ждём, пока цикл откроет голосование (этап «vote»).
+        for _ in range(500):
+            if game.day_stage == "vote":
+                break
+            await asyncio.sleep(0.01)
+        assert game.day_stage == "vote"
         target = sensei
         for player in list(sm.alive_players(game)):
             await service.on_callback(bot, chat_id=CHAT, code="v",

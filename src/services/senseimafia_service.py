@@ -4,6 +4,13 @@
 доставка ночных действий в ЛС, дневное голосование в чате, вето Даймё,
 финальная роспись и статистика. Игровые правила — в
 ``src/domain/senseimafia`` (чистый движок), здесь только Telegram и таймеры.
+
+Рамки free-tier (docs/free-tier-scaling.md): состояние партии держится в
+памяти и дублируется снимком в ``senseimafia_games`` (один документ на
+чат, только ``_id``), чтобы перезапуск Render не исчезал партию молча;
+активные игры восстанавливаются в ``restore()``. Отправка — через
+``send_with_backoff`` (flood-окна Telegram не теряются), топ лидеров
+защищён коротким TTL-кэшем, статистика пишется одним ``bulk_write``.
 """
 
 from __future__ import annotations
@@ -17,10 +24,18 @@ from dataclasses import dataclass
 
 from aiogram import Bot
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+from pymongo import UpdateOne
 
+from src.core.telegram_outgoing import send_with_backoff
 from src.domain import senseimafia as sm
 
 logger = logging.getLogger(__name__)
+
+# Снимок старше суток не восстанавливается: партия не живёт так долго,
+# документ — осиротевший мусор после долгого простоя Render.
+SNAPSHOT_STALE_SECONDS = 24 * 3600
+# TTL кэша /sm top: команду спамят, Mongo M0 читать «на вес золота».
+TOP_CACHE_TTL_SECONDS = 30.0
 
 
 @dataclass(frozen=True)
@@ -130,6 +145,10 @@ class SenseiMafiaService:
     def __init__(self, mongo_client=None, timings: Timings | None = None):
         self.timings = timings or Timings()
         self.db = getattr(mongo_client, "database", None) if mongo_client else None
+        # Снимки партий: одна коллекция, запросы только по _id (без
+        # дополнительных индексов — экономия storage M0).
+        self.games_col = (getattr(self.db, "senseimafia_games", None)
+                          if self.db is not None else None)
         self._rng = random.Random()
 
         self._games: dict[int, sm.Game] = {}
@@ -141,6 +160,7 @@ class SenseiMafiaService:
         self._shogun_msg: dict[int, tuple[int, int]] = {}  # chat -> (uid, msg)
         self._veto_answer: dict[int, bool] = {}   # chat -> ответ Даймё
         self._drafts: dict[int, tuple[int, int]] = {}  # uid -> (chat, seat) Оригами
+        self._top_cache: tuple[float, str] | None = None
 
     # ------------------------------------------------------------------
     # Доступ и утилиты
@@ -180,11 +200,38 @@ class SenseiMafiaService:
             except TimeoutError:
                 return
 
+    # ------------------------------------------------------------------
+    # Снимки состояния (Mongo) и отправка с учётом flood-окон
+    # ------------------------------------------------------------------
+
+    async def _save(self, game: sm.Game) -> None:
+        """Снять состояние партии в Mongo. Ошибка БД не должна ронять игру."""
+        if self.games_col is None:
+            return
+        try:
+            payload = sm.game_to_doc(game)
+            payload.pop("_id", None)
+            payload["updated_at"] = time.time()
+            await self.games_col.update_one(
+                {"_id": game.chat_id}, {"$set": payload}, upsert=True)
+        except Exception as exc:
+            logger.warning("senseimafia: snapshot save failed: %s", exc)
+
+    async def _delete_snapshot(self, chat_id: int) -> None:
+        if self.games_col is None:
+            return
+        try:
+            await self.games_col.delete_one({"_id": chat_id})
+        except Exception as exc:
+            logger.warning("senseimafia: snapshot delete failed: %s", exc)
+
     async def _dm_msg(self, bot: Bot, user_id: int, text: str,
                       markup: InlineKeyboardMarkup | None = None):
         try:
-            return await bot.send_message(user_id, text, reply_markup=markup,
-                                          parse_mode="HTML")
+            # Роль/ночь терять нельзя: ждём flood-окно, а не теряем ЛС.
+            return await send_with_backoff(
+                bot.send_message, user_id, text,
+                reply_markup=markup, parse_mode="HTML")
         except Exception as exc:  # пользователь не писал боту / заблокировал
             logger.warning("senseimafia: DM to %s failed: %s", user_id, exc)
             return None
@@ -196,16 +243,18 @@ class SenseiMafiaService:
     async def _edit(self, bot: Bot, chat_id: int, message_id: int, text: str,
                     markup: InlineKeyboardMarkup | None = None) -> None:
         try:
-            await bot.edit_message_text(text, chat_id, message_id,
-                                        reply_markup=markup, parse_mode="HTML")
+            await send_with_backoff(
+                bot.edit_message_text, text, chat_id, message_id,
+                reply_markup=markup, parse_mode="HTML")
         except Exception as exc:
             logger.debug("senseimafia: edit failed: %s", exc)
 
     async def _say(self, bot: Bot, chat_id: int, text: str,
                    markup: InlineKeyboardMarkup | None = None) -> int | None:
         try:
-            msg = await bot.send_message(chat_id, text, reply_markup=markup,
-                                         parse_mode="HTML")
+            msg = await send_with_backoff(
+                bot.send_message, chat_id, text,
+                reply_markup=markup, parse_mode="HTML")
             return msg.message_id
         except Exception as exc:
             logger.warning("senseimafia: send to chat %s failed: %s", chat_id, exc)
@@ -228,6 +277,7 @@ class SenseiMafiaService:
         if not ok:
             return msg
         self._games[chat_id] = game
+        await self._save(game)
         text = self._lobby_text(game)
         kb = self._join_kb(chat_id)
         message_id = await self._say(bot, chat_id, text, kb)
@@ -271,7 +321,8 @@ class SenseiMafiaService:
                     f"нужно минимум {sm.MIN_PLAYERS}. Игра отменена.",
                 )
                 game.phase = sm.Phase.ENDED
-                self._drop(chat_id, keep_game=True)
+                await self._drop(chat_id, keep_game=True)
+                await self._delete_snapshot(chat_id)
                 return
             await self._begin(bot, game)
         except asyncio.CancelledError:
@@ -298,6 +349,7 @@ class SenseiMafiaService:
         ok, msg = sm.add_player(game, user_id, name, username)
         if not ok:
             return msg
+        await self._save(game)
         await self._refresh_lobby(bot, game)
         if len(game.players) >= sm.MAX_PLAYERS:
             lobby_task = self._lobby_tasks.pop(chat_id, None)
@@ -312,6 +364,7 @@ class SenseiMafiaService:
             return "Сейчас нет активной игры."
         ok, msg = sm.remove_player(game, user_id)
         if ok:
+            await self._save(game)
             await self._refresh_lobby(bot, game)
         return msg
 
@@ -346,6 +399,7 @@ class SenseiMafiaService:
             await self._edit(bot, game.chat_id, lobby_msg,
                              "🥷 Набор закрыт. Роли разданы!")
         sm.start_game(game, rng=self._rng)
+        await self._save(game)
 
         for player in game.players:
             card = sm.role_card(player.role)
@@ -394,21 +448,49 @@ class SenseiMafiaService:
                 return f"\n🥋 <b>Ваш наставник — Сенсей:</b> {_seat_label(sensei)}"
         return ""
 
-    async def _run(self, bot: Bot, chat_id: int) -> None:
+    async def _run(self, bot: Bot, chat_id: int,
+                   resumed_stage: str | None = None) -> None:
+        """Игровой цикл. ``resumed_stage`` — вход после рестарта Render:
+        первая фаза уже в разгаре и возобновляется по снимку, а не с нуля.
+        """
         game = self._games.get(chat_id)
         if game is None:
             return
         try:
-            while True:
+            # Рестарт мог застать партию уже решённой (приговор применён,
+            # но цикл не успел закрыть игру) — закрываем по свежему снимку.
+            if game.winner is None:
+                decided = sm.check_winner(game)
+                if decided:
+                    game.winner = decided
+            if game.winner:
+                await self._finish(bot, game)
+                return
+            if resumed_stage is not None and game.phase is sm.Phase.NIGHT:
+                await self._announce_night(bot, game)  # переприглашаем всех
+                await self._night_phase(bot, game)
+                if not game.winner:
+                    sm.begin_day(game)
+                    # Этап пишется в тот же снимок, что и начало дня:
+                    # иначе рестарт в этой микросекунде пропустил бы день.
+                    game.day_stage = "monk"
+                    await self._save(game)
+                    await self._day_phase(bot, game, stage="monk")
+            elif resumed_stage is not None and game.phase is sm.Phase.DAY:
+                if resumed_stage and resumed_stage != "done":
+                    await self._day_phase(bot, game, stage=resumed_stage)
+                # stage "done" — день уже закрыт, уходим в ночь ниже
+            while not game.winner:
                 sm.begin_night(game)
+                await self._save(game)
                 await self._announce_night(bot, game)
                 await self._night_phase(bot, game)
                 if game.winner:
                     break
                 sm.begin_day(game)
-                await self._day_phase(bot, game)
-                if game.winner:
-                    break
+                game.day_stage = "monk"  # в тот же снимок, что и начало дня
+                await self._save(game)
+                await self._day_phase(bot, game, stage="monk")
             await self._finish(bot, game)
         except asyncio.CancelledError:
             raise
@@ -416,7 +498,7 @@ class SenseiMafiaService:
             logger.exception("senseimafia: game loop failed chat=%s", chat_id)
             await self._say(bot, chat_id,
                             "⚠️ Игра остановлена из-за внутренней ошибки.")
-            self._drop(chat_id, keep_game=False)
+            await self._drop(chat_id, keep_game=False)
 
     # ------------------------------------------------------------------
     # Ночь
@@ -595,13 +677,40 @@ class SenseiMafiaService:
     # День: Монах, голосование, вето
     # ------------------------------------------------------------------
 
-    async def _day_phase(self, bot: Bot, game: sm.Game) -> None:
-        chat_id = game.chat_id
+    async def _day_phase(self, bot: Bot, game: sm.Game,
+                         stage: str = "monk") -> None:
+        """День из трёх этапов: monk → vote → veto.
 
+        Текущий этап пишется в снимок — после рестарта Render день
+        возобновляется с того же места, а не начинается заново.
+        """
         # 1. Монах выбирает защиту до открытия голосования.
+        if stage == "monk":
+            game.day_stage = "monk"
+            await self._save(game)
+            await self._monk_step(bot, game)
+            stage = "vote"
+
+        # 2. Голосование.
+        if stage == "vote":
+            game.day_stage = "vote"
+            await self._save(game)
+            await self._vote_step(bot, game)
+            game.day_stage = "veto"
+            await self._save(game)
+            stage = "veto"
+
+        # 3. Подсчёт, вето и приговор. Голоса в снимке сохраняются,
+        # поэтому tally пересчитывается — так день переживает рестарт
+        # посреди окна вето.
+        tally = sm.tally_votes(game)
+        await self._resolve_day(bot, game, tally)
+
+    async def _monk_step(self, bot: Bot, game: sm.Game) -> None:
+        chat_id = game.chat_id
         monk = next((p for p in sm.alive_players(game)
                      if p.role is sm.Role.MONK), None)
-        if monk is not None:
+        if monk is not None and game.monk_protected is None:
             candidates = sm.monk_candidates(game)
             if candidates:
                 rows: list[list[InlineKeyboardButton]] = []
@@ -626,7 +735,9 @@ class SenseiMafiaService:
                     await self._wait(chat_id, self.timings.monk,
                                      lambda: game.monk_protected is not None)
 
-        # 2. Голосование.
+    async def _vote_step(self, bot: Bot, game: sm.Game) -> None:
+        """Публикует бюллетень, ждёт голосов, закрывает голосование."""
+        chat_id = game.chat_id
         kb = self._vote_kb(game)
         tally_text = self._tally_text(game, None)
         vote_msg = await self._say(
@@ -653,6 +764,10 @@ class SenseiMafiaService:
         if vote_msg:
             await self._edit(bot, chat_id, vote_msg, final_text)
 
+    async def _resolve_day(self, bot: Bot, game: sm.Game,
+                           tally: sm.Tally) -> None:
+        """Вето Даймё (если применимо), приговор и публикация результата."""
+        chat_id = game.chat_id
         veto_used = False
         if tally.top_seat is not None:
             target = sm.player_by_seat(game, tally.top_seat)
@@ -702,6 +817,9 @@ class SenseiMafiaService:
                 lines.append(
                     f"⚖️ Казнён #{death.seat} {_esc(death.name)}{role_part}."
                 )
+        # День закрыт: снимок без этапа — после рестарта здесь начинается ночь.
+        game.day_stage = ""
+        await self._save(game)
         await self._say(bot, chat_id, "\n".join(lines))
 
         winner = sm.check_winner(game)
@@ -769,33 +887,42 @@ class SenseiMafiaService:
             f"<b>📜 Роспись ролей:</b>\n{sm.roster_text(game)}",
         )
         await self._record_stats(game, set(winner.winners))
-        self._drop(game.chat_id, keep_game=True)
+        await self._delete_snapshot(game.chat_id)
+        await self._drop(game.chat_id, keep_game=True)
 
     async def _record_stats(self, game: sm.Game, winners: set[int]) -> None:
         if self.db is None:
             return
-        try:
-            for player in game.players:
-                role = player.original_role or player.role
-                await self.db.senseimafia_stats.update_one(
-                    {"_id": player.user_id},
-                    {
-                        "$inc": {
-                            "games": 1,
-                            "wins": 1 if player.user_id in winners else 0,
-                            f"roles.{role.value if role else 'unknown'}": 1,
-                        },
-                        "$set": {
-                            "name": player.name,
-                            "username": player.username or "",
-                        },
+        # Один round-trip на всю роспись: M0 читает/пишет «на вес золота».
+        ops = []
+        for player in game.players:
+            role = player.original_role or player.role
+            ops.append(UpdateOne(
+                {"_id": player.user_id},
+                {
+                    "$inc": {
+                        "games": 1,
+                        "wins": 1 if player.user_id in winners else 0,
+                        f"roles.{role.value if role else 'unknown'}": 1,
                     },
-                    upsert=True,
-                )
+                    "$set": {
+                        "name": player.name,
+                        "username": player.username or "",
+                    },
+                },
+                upsert=True,
+            ))
+        try:
+            await self.db.senseimafia_stats.bulk_write(ops)
         except Exception as exc:
             logger.warning("senseimafia: stats update failed: %s", exc)
 
     async def top_text(self) -> str:
+        # Короткий TTL-кэш: /sm top спамят, а Mongo M0 читать «на вес
+        # золота» (docs/free-tier-scaling.md). Ошибки не кэшируем.
+        now = time.monotonic()
+        if self._top_cache is not None and now < self._top_cache[0]:
+            return self._top_cache[1]
         if self.db is None:
             return "Таблица лидеров пока недоступна."
         try:
@@ -815,7 +942,9 @@ class SenseiMafiaService:
                 f"{i}. {prefix} — {doc.get('wins', 0)} побед "
                 f"из {doc.get('games', 0)} игр"
             )
-        return "\n".join(lines)
+        text = "\n".join(lines)
+        self._top_cache = (now + TOP_CACHE_TTL_SECONDS, text)
+        return text
 
     # ------------------------------------------------------------------
     # Статус / стоп / выход из сервиса
@@ -845,13 +974,96 @@ class SenseiMafiaService:
         if game is None:
             return "Активной игры нет."
         if game.phase is sm.Phase.ENDED:
-            self._drop(chat_id, keep_game=False)
+            await self._drop(chat_id, keep_game=False)
             return "Игра уже завершена — состояние очищено."
-        self._drop(chat_id, keep_game=False)
+        await self._drop(chat_id, keep_game=False)
         await self._say(bot, chat_id, "🛑 Игра отменена организатором.")
         return "Игра остановлена."
 
-    def _drop(self, chat_id: int, keep_game: bool) -> None:
+    # ------------------------------------------------------------------
+    # Восстановление после рестарта (Render free: сон и деплои)
+    # ------------------------------------------------------------------
+
+    async def restore(self, bot: Bot) -> int:
+        """Возобновить активные партии из Mongo-снимков.
+
+        Пока процесс спал/перезапускался, игроки видели тишину — партия
+        не должна исчезать молча: набор открывается заново с полным окном,
+        ночь/день продолжаются с сохранённых ходов. Снимки старше суток
+        и из чужих чатов не трогаются (как у банзая).
+        """
+        if self.games_col is None:
+            return 0
+        restored = 0
+        target = getattr(bot, "game_chat_id", None)
+        try:
+            async for doc in self.games_col.find({}):
+                chat_id = doc.get("_id")
+                if chat_id is None or chat_id in self._games:
+                    continue
+                if target is not None and chat_id != target:
+                    continue  # чужие игры не трогаем
+                age = time.time() - float(doc.get("updated_at") or 0)
+                if age > SNAPSHOT_STALE_SECONDS:
+                    await self._delete_snapshot(chat_id)
+                    logger.info("senseimafia: stale snapshot %s dropped", chat_id)
+                    continue
+                game = sm.game_from_doc(doc)
+                if game is None or game.phase is sm.Phase.ENDED:
+                    await self._delete_snapshot(chat_id)
+                    continue
+                if game.phase is sm.Phase.LOBBY:
+                    ok = await self._resume_lobby(bot, game)
+                else:
+                    ok = await self._resume_active(bot, game)
+                if ok:
+                    restored += 1
+                    logger.info(
+                        "senseimafia: game in %s resumed at %s (cycle %s)",
+                        chat_id, game.phase.value, game.cycle,
+                    )
+        except Exception as exc:
+            # Бот не должен падать на старте из-за одной партии.
+            logger.warning("senseimafia: restore failed: %s", exc)
+        return restored
+
+    async def _resume_lobby(self, bot: Bot, game: sm.Game) -> bool:
+        """Набор пережил рестарт: полное окно набора заново."""
+        message_id = await self._say(
+            bot, game.chat_id,
+            "🔄 <b>Набор восстановлен после перезапуска сервера.</b>\n"
+            + self._lobby_text(game),
+            self._join_kb(game.chat_id),
+        )
+        if message_id is None:
+            # Бота выгнали или ЛС чата недоступно — снимок остаётся
+            # до stale-очистки, а игру не тащим.
+            return False
+        self._games[game.chat_id] = game
+        self._lobby_msg[game.chat_id] = message_id
+        self._lobby_tasks[game.chat_id] = asyncio.create_task(
+            self._lobby_watch(bot, game.chat_id))
+        return True
+
+    async def _resume_active(self, bot: Bot, game: sm.Game) -> bool:
+        """Ночь/день возобновляются с сохранённых ходов и этапа."""
+        announced = await self._say(
+            bot, game.chat_id,
+            "🔄 <b>Игра восстановлена после перезапуска сервера.</b>\n"
+            "Ходы сохранены — продолжаем с текущей фазы.",
+        )
+        if announced is None:
+            return False
+        self._games[game.chat_id] = game
+        self._event(game.chat_id).clear()
+        # Для ночи day_stage == "" (это не «день закрыт», а «ночь целиком»):
+        # _run отличает фазы по game.phase, этап нужен только дню.
+        self._tasks[game.chat_id] = asyncio.create_task(
+            self._run(bot, game.chat_id, resumed_stage=game.day_stage))
+        return True
+
+    async def _drop(self, chat_id: int, keep_game: bool,
+                    keep_snapshot: bool = False) -> None:
         for store in (self._tasks, self._lobby_tasks):
             task = store.pop(chat_id, None)
             if task is not None and task is not asyncio.current_task():
@@ -865,11 +1077,17 @@ class SenseiMafiaService:
                         if d[0] != chat_id}
         if not keep_game:
             self._games.pop(chat_id, None)
+            if not keep_snapshot:
+                await self._delete_snapshot(chat_id)
 
     async def shutdown(self) -> None:
-        """Отменить активные игры при остановке процесса."""
+        """Отменить активные игры при остановке процесса.
+
+        Снимки сознательно не трогаем: Render может подняться снова —
+        активные партии восстановятся через ``restore()``.
+        """
         for chat_id in list(self._games.keys()):
-            self._drop(chat_id, keep_game=False)
+            await self._drop(chat_id, keep_game=False, keep_snapshot=True)
 
     # ------------------------------------------------------------------
     # Колбэки кнопок
@@ -900,6 +1118,7 @@ class SenseiMafiaService:
             ok, msg = sm.submit_monk(game, user_id, arg)
             if ok:
                 self._signal(chat_id)
+                await self._save(game)
                 if message is not None:
                     await self._edit(
                         bot, user_id, message.message_id,
@@ -918,6 +1137,7 @@ class SenseiMafiaService:
         ok, msg = sm.submit_night(game, user_id, kind, arg)
         if ok:
             self._signal(game.chat_id)
+            await self._save(game)  # ход переживает рестарт Render
             # Новые голоса в счётчике обновляют сообщение Сёгуна.
             if kind in (sm.NightKind.RONIN, sm.NightKind.NINJA):
                 await self._refresh_shogun_prompt(bot, game)
@@ -976,13 +1196,17 @@ class SenseiMafiaService:
                                   seat, text=text)
         if ok:
             self._signal(chat_id)
+            await self._save(game)
         return msg
 
     async def _vote_callback(self, bot: Bot, game: sm.Game, user_id: int,
                              seat: int) -> str:
+        if game.day_stage != "vote":
+            return "Голосование уже закрыто."
         ok, msg = sm.cast_vote(game, user_id, seat)
         if ok:
             self._signal(game.chat_id)
+            await self._save(game)
             vote_msg = self._vote_msg.get(game.chat_id)
             if vote_msg:
                 tally = sm.tally_votes(game)
