@@ -55,6 +55,15 @@ class Container:
     _chat_settings_service: Optional["ChatSettingsService"] = field(default=None, init=False, repr=False)
     _captcha_service: Optional["CaptchaService"] = field(default=None, init=False, repr=False)
     _hedgehog_gridfs: Optional["HedgehogGridFS"] = field(default=None, init=False, repr=False)
+    _senseimafia_service: Optional["SenseiMafiaService"] = field(default=None, init=False, repr=False)
+
+    @property
+    def senseimafia_service(self):
+        """Игра «Синкей-мафия»: лениво, как остальные сервисы."""
+        if self._senseimafia_service is None:
+            from src.services.senseimafia_service import SenseiMafiaService
+            self._senseimafia_service = SenseiMafiaService(self.mongo_client)
+        return self._senseimafia_service
 
     @property
     def captcha_service(self):

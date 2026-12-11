@@ -39,6 +39,7 @@ from src.bot.handlers.roulette import router as roulette_router
 from src.bot.handlers.bomb import router as bomb_router
 from src.bot.handlers.wave import router as wave_router
 from src.bot.handlers.captcha import router as captcha_router
+from src.bot.handlers.senseimafia import router as senseimafia_router
 
 
 def setup_routers() -> Router:
@@ -75,6 +76,7 @@ def setup_routers() -> Router:
     main_router.include_router(roulette_router)
     main_router.include_router(bomb_router)
     main_router.include_router(wave_router)
+    main_router.include_router(senseimafia_router)  # /sm: игра в чате и её кнопки
 
     # 2. user_router — пользовательские команды и текстовые триггеры.
     #    Отрабатывает только если ни одна активная игра не匹配ла сообщение.

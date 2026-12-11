@@ -57,6 +57,7 @@ async def setup_bot_commands(bot: Bot) -> None:
         BotCommand(command="senseidaily", description="🎁 Ежедневный бонус"),
         BotCommand(command="senseiobmen", description="💱 Обмен валют"),
         BotCommand(command="senseiviktorina", description="🎮 Викторина"),
+        BotCommand(command="sm", description="🥷 Синкей-мафия: игра для чата"),
     ]
     await bot.set_my_commands(commands)
 
@@ -157,8 +158,19 @@ async def on_shutdown(bot: Bot, container: Container | None = None) -> None:
                     await container.duel_service.shutdown()
                     logger.info("✅ Active duels refunded")
                 finally:
-                    await container.mongo_client.close()
-                    logger.info("✅ MongoDB disconnected")
+                    try:
+                        # Best effort: сбой одной игры не должен затереть
+                        # исходную ошибку остановки или закрытие Mongo.
+                        senseimafia = getattr(container, 'senseimafia_service',
+                                              None)
+                        if senseimafia is not None:
+                            await senseimafia.shutdown()
+                    except Exception:
+                        logger.warning("SenseiMafia shutdown failed",
+                                       exc_info=True)
+                    finally:
+                        await container.mongo_client.close()
+                        logger.info("✅ MongoDB disconnected")
     finally:
         # start_polling normally owns this, but was never entered on a failed
         # startup. aiogram's session close is safe after an earlier close too.
