@@ -137,7 +137,18 @@ def _esc(text: object) -> str:
 
 
 def _seat_label(player: sm.Player) -> str:
-    return f"#{player.seat} {_esc(player.label)}"
+    # Погибшие видны во всех списках (статус, тиммейты, итоги).
+    dead = "" if player.alive else " 💀"
+    return f"#{player.seat} {_esc(player.label)}{dead}"
+
+
+# Эмодзи причин смерти для дневного/ночного анонса.
+CAUSE_EMOJI = {
+    "shogun": "🎴",
+    "katana": "⚔️",
+    "retaliation": "👑",
+    "lynch": "⚖️",
+}
 
 
 class SenseiMafiaService:
@@ -294,20 +305,30 @@ class SenseiMafiaService:
         )
 
     def _lobby_text(self, game: sm.Game) -> str:
-        players = ", ".join(_seat_label(p) for p in game.players) or "—"
+        n = len(game.players)
+        bar = "▓" * n + "░" * (sm.MAX_PLAYERS - n)
+        players = "\n".join(f"  {_seat_label(p)}"
+                            for p in game.players) or "  —"
+        org = sm.player_by_user(game, game.started_by)
+        org_line = f"Организатор: {_seat_label(org)}\n" if org else ""
         return (
             "🥷 <b>Набор на SENSEI MAFIA</b>\n"
-            f"Игроков: <b>{len(game.players)}</b>/{sm.MAX_PLAYERS} "
+            f"<code>{bar}</code>\n"
+            f"Игроков: <b>{n}</b>/{sm.MAX_PLAYERS} "
             f"(минимум {sm.MIN_PLAYERS})\n"
-            f"У стола: {players}\n\n"
-            "Roles в ЛС после старта. Нажмите кнопку или /sm join."
+            f"{org_line}\n"
+            f"У стола:\n{players}\n\n"
+            f"Роли придут в ЛС после старта, окно набора — "
+            f"{int(self.timings.join)} сек. Кнопка ниже или /sm join."
         )
 
     def _join_kb(self, chat_id: int) -> InlineKeyboardMarkup:
-        return InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="🥷 Вступить в игру",
-                                 callback_data=f"sm:{chat_id}:j:0")
-        ]])
+        return InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🥷 Вступить в игру",
+                                  callback_data=f"sm:{chat_id}:j:0")],
+            [InlineKeyboardButton(text="❌ Покинуть набор",
+                                  callback_data=f"sm:{chat_id}:l:0")],
+        ])
 
     async def _lobby_watch(self, bot: Bot, chat_id: int) -> None:
         try:
@@ -510,10 +531,12 @@ class SenseiMafiaService:
 
     async def _announce_night(self, bot: Bot, game: sm.Game) -> None:
         self._clear_night_ui(game.chat_id)
+        alive = len(sm.alive_players(game))
         await self._say(
             bot, game.chat_id,
-            f"🌙 <b>Ночь {game.cycle}</b> — игроки с способностями, "
-            f"действуйте в ЛС. Осталось {int(self.timings.night)} сек.",
+            f"🌙 <b>Ночь {game.cycle}</b> · живых: {alive}\n"
+            "Игроки со способностями — действуйте в ЛС. "
+            f"Осталось {int(self.timings.night)} сек.",
         )
         for player in sm.alive_players(game):
             kind = sm.NIGHT_KIND_BY_ROLE.get(player.role)
@@ -589,9 +612,13 @@ class SenseiMafiaService:
 
         rows: list[list[InlineKeyboardButton]] = []
         row: list[InlineKeyboardButton] = []
+        # Текущий выбор подсвечен ✅ прямо на кнопке — видно и после
+        # восстановления игры, и при повторном открытии подсказки.
+        chosen = action.target if action is not None else None
         for target in sm.alive_players(game):
+            mark = "✅ " if chosen == target.seat else ""
             row.append(InlineKeyboardButton(
-                text=f"#{target.seat} {target.label}"[:64],
+                text=f"{mark}#{target.seat} {target.label}"[:64],
                 callback_data=f"sm:{game.chat_id}:{code}:{target.seat}",
             ))
             if len(row) == 2:
@@ -600,8 +627,9 @@ class SenseiMafiaService:
         if row:
             rows.append(row)
         if player.role is sm.Role.NINJA:
+            abstain_mark = "✅ " if chosen == 0 else ""
             rows.append([InlineKeyboardButton(
-                text="🚫 Воздержаться",
+                text=f"{abstain_mark}🚫 Воздержаться",
                 callback_data=f"sm:{game.chat_id}:{code}:0")])
         if not rows:
             return None
@@ -688,7 +716,8 @@ class SenseiMafiaService:
                 who = f"#{death.seat} {_esc(death.name)}"
                 role_part = f" — {spec.emoji} <b>{spec.title}</b>" if spec else ""
                 cause = CAUSE_TEXT.get(death.cause, "погиб")
-                lines.append(f"💀 {who}{role_part} ({cause}).")
+                cause_emoji = CAUSE_EMOJI.get(death.cause, "💀")
+                lines.append(f"💀 {who}{role_part} ({cause_emoji} {cause}).")
         else:
             lines.append("Ночь прошла без жертв.")
         lines.append("")
@@ -750,8 +779,8 @@ class SenseiMafiaService:
                     bot, monk.user_id,
                     f"🧘 <b>День {game.cycle}.</b> Выберите игрока, на которого "
                     "накладывается защита: за него нельзя голосовать в этот день. "
-                    "Повторно того же игрока защитить нельзя. "
-                    f"Окно: {int(self.timings.monk)} сек.",
+                    "Он будет отмечен 🔒 в бюллетене. Повторно того же игрока "
+                    f"защитить нельзя. Окно: {int(self.timings.monk)} сек.",
                     InlineKeyboardMarkup(inline_keyboard=rows),
                 )
                 if offered:
@@ -766,8 +795,8 @@ class SenseiMafiaService:
         vote_msg = await self._say(
             bot, chat_id,
             f"🗳 <b>Голосование открыто</b> ({int(self.timings.vote)} сек). "
-            "Голос можно менять. Защищённого Монахом выбрать нельзя.\n\n"
-            + tally_text,
+            "Голос можно менять; защищённого Монахом нельзя — он отмечен "
+            f"🔒.\n\n{tally_text}",
             kb,
         )
         if vote_msg:
@@ -853,9 +882,15 @@ class SenseiMafiaService:
     def _vote_kb(self, game: sm.Game) -> InlineKeyboardMarkup:
         rows: list[list[InlineKeyboardButton]] = []
         row: list[InlineKeyboardButton] = []
-        for target in sm.vote_candidates(game):
+        for target in sm.alive_players(game):
+            # Защищённого Монахом показываем с 🔒: кнопка раньше просто
+            # отсутствовала, и это «спамило» информацию о защите.
+            if target.seat == game.monk_protected:
+                text = f"🔒 #{target.seat} {target.label}"
+            else:
+                text = f"#{target.seat} {target.label}"
             row.append(InlineKeyboardButton(
-                text=f"#{target.seat} {target.label}"[:64],
+                text=text[:64],
                 callback_data=f"sm:{game.chat_id}:v:{target.seat}"))
             if len(row) == 2:
                 rows.append(row)
@@ -869,7 +904,9 @@ class SenseiMafiaService:
 
     def _tally_text(self, game: sm.Game, tally: sm.TallyResult | None,
                     closed: bool = False) -> str:
-        alive = len(sm.alive_players(game))
+        alive_players = sm.alive_players(game)
+        alive = len(alive_players)
+        voted = sum(1 for p in alive_players if p.user_id in game.votes)
         if tally is None or not tally.counts:
             body = "Пока ни одного голоса."
         else:
@@ -878,11 +915,16 @@ class SenseiMafiaService:
             for seat, cnt in rows:
                 owner = sm.player_by_seat(game, seat)
                 if owner is not None:
-                    parts.append(f"  #{seat} {_esc(owner.label)} — {cnt}")
+                    bar = "▓" * min(cnt, 20)
+                    parts.append(
+                        f"  #{seat} {_esc(owner.label)} — {cnt} {bar}")
             body = "\n".join(parts) or "Пока ни одного голоса."
             if tally.abstain:
-                body += f"\nВоздержались: {len(tally.abstain)}"
-        header = "Итог голосования:" if closed else f"Живых игроков: {alive}"
+                body += f"\n🚫 Воздержались: {len(tally.abstain)}"
+        if closed:
+            header = f"📋 Итог голосования ({voted}/{alive}):"
+        else:
+            header = f"Живых: {alive} · проголосовали: <b>{voted}/{alive}</b>"
         return f"{header}\n{body}"
 
     # ------------------------------------------------------------------
@@ -903,12 +945,20 @@ class SenseiMafiaService:
             head = "🏆 <b>Побеждает мирный город!</b>"
         else:
             head = "🏆 <b>Побеждает мафия!</b>"
-        winners = [sm.player_by_user(game, uid) for uid in winner.winners]
-        names = ", ".join(_seat_label(p) for p in winners if p) or "—"
+        parts = []
+        for uid in winner.winners:
+            p = sm.player_by_user(game, uid)
+            if p is None:
+                continue
+            role = p.original_role or p.role
+            emoji = sm.ROLE_SPECS[role].emoji if role else ""
+            parts.append(f"{_seat_label(p)} {emoji}".strip())
+        names = ", ".join(parts) or "—"
         await self._say(
             bot, game.chat_id,
             f"{head}\n\nПобедители: {names}\n\n"
-            f"<b>📜 Роспись ролей:</b>\n{sm.roster_text(game)}",
+            f"<b>📜 Роспись ролей:</b>\n{sm.roster_text(game)}\n\n"
+            f"📊 Свои результаты: /sm top",
         )
         await self._record_stats(game, set(winner.winners))
         await self._delete_snapshot(game.chat_id)
@@ -959,11 +1009,13 @@ class SenseiMafiaService:
         if not docs:
             return "Пока ни одной игры — станьте первыми: /sm start"
         lines = ["🏆 <b>Топ игроков SENSEI MAFIA</b>"]
+        medals = {1: "🥇", 2: "🥈", 3: "🥉"}
         for i, doc in enumerate(docs, start=1):
             name = doc.get("username") or doc.get("name") or str(doc.get("_id"))
             prefix = f"@{_esc(name)}" if doc.get("username") else _esc(name)
+            place = medals.get(i, f"{i}.")
             lines.append(
-                f"{i}. {prefix} — {doc.get('wins', 0)} побед "
+                f"{place} {prefix} — {doc.get('wins', 0)} побед "
                 f"из {doc.get('games', 0)} игр"
             )
         text = "\n".join(lines)
@@ -985,13 +1037,13 @@ class SenseiMafiaService:
                 "veto": "вето Даймё",
                 "": "подведение итогов",
             }.get(game.day_stage, "идёт голосование")
-            phase_title = f"день {game.cycle} — {stage}"
+            phase_title = f"☀️ день {game.cycle} — {stage}"
         else:
             phase_title = {
-                sm.Phase.LOBBY: "набор игроков",
-                sm.Phase.NIGHT: f"ночь {game.cycle} — ждём ходы",
-                sm.Phase.DAY: f"день {game.cycle}",
-                sm.Phase.ENDED: "завершена",
+                sm.Phase.LOBBY: "📋 набор игроков",
+                sm.Phase.NIGHT: f"🌙 ночь {game.cycle} — ждём ходы",
+                sm.Phase.DAY: f"☀️ день {game.cycle}",
+                sm.Phase.ENDED: "🏁 завершена",
             }[game.phase]
         players = ", ".join(_seat_label(p) for p in game.players) or "—"
         alive = len(sm.alive_players(game))
@@ -1199,6 +1251,10 @@ class SenseiMafiaService:
 
         if code == "j":
             return None  # обрабатывается хендлером (нужны name/username)
+
+        if code == "l":
+            # Кнопка «Покинуть набор» в сообщении набора.
+            return await self.leave(bot, chat_id, user_id)
 
         if code in NIGHT_CODES:
             if NIGHT_CODES[code] is sm.NightKind.ORIGAMI:

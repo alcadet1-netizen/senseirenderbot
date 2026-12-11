@@ -368,6 +368,7 @@ async def test_full_game_night_day_vote_and_finish():
         assert any("Казнён" in t for t in texts)                  # итог дня
         assert any("Побеждает мафия" in t for t in texts)         # финал
         assert any("Роспись ролей" in t for t in texts)
+        assert any("/sm top" in t for t in texts)                 # ссылка на топ
         # Роспись раскрывает всех, включая выведенного из игры Сенсея.
         roster_msg = next(t for t in texts if "Роспись ролей" in t)
         for name in ("Сёгун", "Ронин", "Монах", "Сенсей", "Самурай", "Бонсай"):
@@ -376,3 +377,109 @@ async def test_full_game_night_day_vote_and_finish():
         assert shogun.alive  # под защитой Монаха пережил голосование
     finally:
         await service.shutdown()
+
+
+# --------------------------------------------------------------------------
+# Визуал: набор, бюллетень, статус, ночные кнопки
+# --------------------------------------------------------------------------
+
+async def test_lobby_visuals_progress_bar_and_leave_button():
+    service = make_service()
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None)
+        await service.join(bot, CHAT, 3001, "Игрок", None)
+        game = service.get_game(CHAT)
+        text = service._lobby_text(game)
+        assert "▓▓" in text and "░" in text          # прогресс-бар набора
+        assert "Организатор" in text
+        plain = text.replace("<b>", "").replace("</b>", "")
+        assert "2/15" in plain
+        labels = [b.text for row in service._join_kb(CHAT).inline_keyboard
+                  for b in row]
+        assert any("Вступить" in t for t in labels)
+        assert any("Покинуть" in t for t in labels)
+    finally:
+        await service.shutdown()
+
+
+async def test_leave_button_removes_player_from_lobby():
+    service = make_service()
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None)
+        await service.join(bot, CHAT, 3001, "Игрок", None)
+        game = service.get_game(CHAT)
+        assert len(game.players) == 2
+        reply = await service.on_callback(bot, chat_id=CHAT, code="l",
+                                          arg=0, user_id=3001)
+        assert "вышли" in reply
+        assert len(game.players) == 1
+        # Во время активной фазы кнопка набора ничего не ломает.
+        game.phase = sm.Phase.NIGHT
+        reply = await service.on_callback(bot, chat_id=CHAT, code="l",
+                                          arg=0, user_id=3000)
+        assert "набора" in reply
+    finally:
+        await service.shutdown()
+
+
+def test_vote_kb_shows_monk_lock_and_tally_bars():
+    service = make_service()
+    game = make_game(service, ROSTER)
+    game.phase = sm.Phase.DAY
+    game.cycle = 1
+    game.day_stage = "vote"
+    monk = next(p for p in game.players if p.role is sm.Role.MONK)
+    protected = next(p for p in game.players if p is not monk)
+    ok, _ = sm.submit_monk(game, monk.user_id, protected.seat)
+    assert ok
+
+    labels = [b.text for row in service._vote_kb(game).inline_keyboard
+              for b in row]
+    assert any(t.startswith("🔒") and f"#{protected.seat}" in t
+               for t in labels)
+
+    alive = sm.alive_players(game)
+    victim = next(p for p in alive if p.seat != protected.seat)
+    assert sm.cast_vote(game, alive[0].user_id, victim.seat)[0]
+    assert sm.cast_vote(game, alive[1].user_id, victim.seat)[0]
+    tally = sm.tally_votes(game)
+    text = service._tally_text(game, tally)
+    assert "▓" in text                            # столбец голосов
+    assert "проголосовали" in text and "2/6" in text
+    closed = service._tally_text(game, tally, closed=True)
+    assert "Итог голосования" in closed and "2/6" in closed
+
+
+def test_status_shows_phase_icons_and_dead_marks():
+    service = make_service()
+    game = make_game(service, ROSTER)
+    game.phase = sm.Phase.NIGHT
+    game.cycle = 1
+    victim = game.players[-1]
+    sm.apply_lynch(game, victim.seat, rng=service._rng)
+    text = service.status_text(CHAT)
+    assert "🌙 ночь 1" in text
+    assert "💀" in text                           # погибший виден за столом
+
+    game.phase = sm.Phase.DAY
+    game.day_stage = "vote"
+    assert "☀️ день 1" in service.status_text(CHAT)
+
+
+def test_night_prompt_marks_current_choice_on_button():
+    service = make_service()
+    game = make_game(service, ROSTER)
+    game.phase = sm.Phase.NIGHT
+    game.cycle = 1
+    samurai = next(p for p in game.players if p.role is sm.Role.SAMURAI)
+    target = next(p for p in game.players if p is not samurai)
+    sm.submit_night(game, samurai.user_id, sm.NightKind.PROTECT, target.seat)
+    prompt = service._night_prompt(game, samurai)
+    assert prompt is not None
+    labels = [b.text for row in prompt[1].inline_keyboard for b in row]
+    assert any(t.startswith("✅") and f"#{target.seat}" in t for t in labels)
+    # Остальные кнопки без отметки.
+    others = [t for t in labels if not t.startswith("✅")]
+    assert len(others) == len(labels) - 1

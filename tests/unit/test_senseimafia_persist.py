@@ -650,3 +650,20 @@ def test_night_prompt_shows_current_choice():
     other = service._night_prompt(game, sensei)
     assert other is not None
     assert "Ваш ход" not in other[0]
+
+
+async def test_top_text_medals_for_podium():
+    stats = FakeStatsCol(docs=[
+        {"_id": 1, "name": "A", "username": "", "wins": 9, "games": 9},
+        {"_id": 2, "name": "B", "username": "", "wins": 7, "games": 8},
+        {"_id": 3, "name": "C", "username": "", "wins": 5, "games": 6},
+        {"_id": 4, "name": "D", "username": "", "wins": 3, "games": 5},
+    ])
+    service = make_service()
+    service.db = SimpleNamespace(senseimafia_stats=stats)
+    text = await service.top_text()
+    lines = text.split("\n")
+    assert lines[1].startswith("🥇")
+    assert lines[2].startswith("🥈")
+    assert lines[3].startswith("🥉")
+    assert lines[4].startswith("4.")              # с 4-го — обычные цифры
