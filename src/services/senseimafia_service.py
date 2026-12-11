@@ -48,6 +48,11 @@ class Timings:
     monk: float = 45.0        # Монах выбирает защиту перед голосованием
     vote: float = 60.0        # дневное голосование
     veto: float = 25.0        # окно вето Даймё
+    # Пауза на смену решения ПОСЛЕ раннего закрытия («все сходились»):
+    # правила обещают «голос можно менять» / «можно изменить до конца
+    # ночи» — без паузы последний проголосовавший лишался бы права.
+    night_grace: float = 10.0
+    vote_grace: float = 6.0
 
 
 # Коды колбэков -> ночные действия. Формат данных: sm:<chat>:<code>:<arg>
@@ -201,8 +206,14 @@ class SenseiMafiaService:
     def _signal(self, chat_id: int) -> None:
         self._event(chat_id).set()
 
-    async def _wait(self, chat_id: int, timeout: float, early) -> None:
-        """Ждать завершения фазы: ранний выход по early() или по таймеру."""
+    async def _wait(self, chat_id: int, timeout: float, early,
+                    grace: float = 0.0) -> None:
+        """Ждать завершения фазы: ранний выход по early() или по таймеру.
+
+        grace — скользящая пауза после срабатывания early(): окно ещё
+        grace секунд живёт, чтобы решение можно было изменить (обещание
+        правил); каждый новый сигнал перезапускает паузу.
+        """
         if timeout <= 0:
             return
         ev = self._event(chat_id)
@@ -210,7 +221,17 @@ class SenseiMafiaService:
         while True:
             ev.clear()
             if early():
-                return
+                if grace <= 0:
+                    return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return
+                try:
+                    await asyncio.wait_for(
+                        ev.wait(), timeout=min(grace, remaining))
+                    continue  # решение изменили — перепроверить условие
+                except TimeoutError:
+                    return    # пауза истекла — фаза закрыта
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return
@@ -655,7 +676,8 @@ class SenseiMafiaService:
         def early() -> bool:
             return sm.night_complete(game)
 
-        await self._wait(chat_id, self.timings.night, early)
+        await self._wait(chat_id, self.timings.night, early,
+                         grace=self.timings.night_grace)
         result = sm.resolve_night(game, rng=self._rng)
         await self._deliver_events(bot, game, result)
         await self._announce_night_results(bot, game, result)
@@ -904,7 +926,8 @@ class SenseiMafiaService:
         def all_voted() -> bool:
             return all(uid in game.votes for uid in alive_ids)
 
-        await self._wait(chat_id, self.timings.vote, all_voted)
+        await self._wait(chat_id, self.timings.vote, all_voted,
+                         grace=self.timings.vote_grace)
 
         # 3. Подсчёт и итог.
         tally = sm.tally_votes(game)
@@ -1144,13 +1167,38 @@ class SenseiMafiaService:
                 sm.Phase.DAY: f"{sm.premium('☀️')} день {game.cycle}",
                 sm.Phase.ENDED: f"{sm.premium('🏁')} завершена",
             }[game.phase]
-        players = ", ".join(_seat_label(p) for p in game.players) or "—"
+        players = ", ".join(
+            _seat_label(p) if p.alive else f"{_seat_label(p)} 💀"
+            for p in game.players) or "—"
         alive = len(sm.alive_players(game))
+        # Наблюдательская сводка — только из памяти, без запросов:
+        # погибшие видят прогресс, но не роли живых.
+        extra = ""
+        if game.phase is sm.Phase.NIGHT:
+            pending = sorted(sm.night_required(game) - set(game.night))
+            if pending:
+                names = [
+                    _seat_label(p) for p in game.players
+                    if p.user_id in pending
+                ]
+                extra = f"\n⏳ Ждём ходы: {', '.join(names)}"
+            else:
+                extra = "\n✅ Все действия приняты — ночь закроется."
+        elif game.phase is sm.Phase.DAY and game.day_stage == "vote":
+            alive_ids = [p.user_id for p in sm.alive_players(game)]
+            voted = sum(1 for uid in alive_ids if uid in game.votes)
+            extra = f"\n🗳 Проголосовали: <b>{voted}/{len(alive_ids)}</b>"
+            tally = sm.tally_votes(game)
+            if tally.counts:
+                seat, cnt = max(tally.counts.items(), key=lambda kv: kv[1])
+                owner = sm.player_by_seat(game, seat)
+                if owner is not None:
+                    extra += f" · 📈 Лидирует: {_esc(owner.label)} ({cnt})"
         return (
             f"ℹ️ <b>Статус SENSEI MAFIA</b>\n"
             f"Фаза: {phase_title}\n"
             f"Игроков: {len(game.players)} (живых: {alive})\n"
-            f"У стола: {players}"
+            f"У стола: {players}{extra}"
         )
 
     def find_user_game(self, user_id: int) -> sm.Game | None:

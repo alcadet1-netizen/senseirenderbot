@@ -121,7 +121,8 @@ class FakeStatsCol:
 
 def make_service(**timing) -> SenseiMafiaService:
     base = {"join": 3600.0, "night": 3600.0, "monk": 3600.0,
-            "vote": 3600.0, "veto": 3600.0}
+            "vote": 3600.0, "veto": 3600.0,
+            "night_grace": 0.0, "vote_grace": 0.0}
     base.update(timing)
     return SenseiMafiaService(timings=Timings(**base))
 

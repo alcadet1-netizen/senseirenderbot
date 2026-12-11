@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import SendChatAction
 
 from src.domain import senseimafia as sm
+from src.domain.senseimafia.models import NightAction
 from src.services.senseimafia_service import (
     SenseiMafiaService,
     Timings,
@@ -60,7 +62,9 @@ class FakeBot:
 
 def make_service(**timing) -> SenseiMafiaService:
     base = {"join": 3600.0, "night": 3600.0, "monk": 3600.0,
-            "vote": 3600.0, "veto": 3600.0}
+            "vote": 3600.0, "veto": 3600.0,
+            # грейс-паузы в тестах выключены: раннее закрытие мгновенно
+            "night_grace": 0.0, "vote_grace": 0.0}
     base.update(timing)
     return SenseiMafiaService(timings=Timings(**base))
 
@@ -702,3 +706,80 @@ async def test_start_proceeds_after_prune_when_enough():
         await _wait_phase(game, sm.Phase.NIGHT)
     finally:
         await service.shutdown()
+
+
+# --------------------------------------------------------------------------
+# _wait: грейс-пауза (обещание правил «можно менять») и статус-наблюдатель
+# --------------------------------------------------------------------------
+
+async def test_wait_grace_slides_on_change_then_closes():
+    """После «все сходились» окно живёт ещё grace секунд; смена решения
+    продлевает паузу — последний проголосовавший не теряет право менять."""
+    service = make_service()
+    state = {"done": False}
+    start = time.monotonic()
+
+    async def run() -> float:
+        await service._wait(CHAT, 30.0, lambda: state["done"], grace=0.25)
+        return time.monotonic() - start
+
+    task = asyncio.create_task(run())
+    await asyncio.sleep(0.05)
+    state["done"] = True
+    service._signal(CHAT)               # «все сходились» — пошла пауза
+    await asyncio.sleep(0.08)
+    state["done"] = False               # игрок изменил решение
+    service._signal(CHAT)
+    await asyncio.sleep(0.05)
+    assert not task.done()              # условие снято — окно живёт
+
+    state["done"] = True
+    service._signal(CHAT)
+    closed_at = time.monotonic()
+    await asyncio.wait_for(task, timeout=2.0)
+    assert time.monotonic() - closed_at >= 0.2   # grace от последнего сигнала
+
+
+async def test_wait_without_grace_returns_immediately():
+    service = make_service()
+    service._signal(CHAT)
+    start = time.monotonic()
+    await service._wait(CHAT, 30.0, lambda: True)
+    assert time.monotonic() - start < 0.1
+
+
+def test_status_text_night_pending_and_dead_marks():
+    """Статус — наблюдательская сводка: погибшие отмечены, видно, чьих
+    ходов ждут (то же публикует и напоминание в чате — без новых утечек)."""
+    service = make_service()
+    game = make_game(service, ROSTER)
+    sm.begin_night(game)
+    game.players[5].alive = False       # BONSAI погиб — метка 💀
+
+    text = service.status_text(CHAT)
+    assert "💀" in text
+    assert "⏳ Ждём ходы:" in text
+
+    for uid in sm.night_required(game):
+        game.night[uid] = NightAction(
+            actor_id=uid, kind=sm.NightKind.CHECK, target=1)
+    text = service.status_text(CHAT)
+    assert "Все действия приняты" in text
+    assert "Ждём ходы" not in text
+
+
+def test_status_text_vote_progress_and_leader():
+    service = make_service()
+    game = make_game(service, ROSTER)
+    sm.begin_day(game)
+    game.day_stage = "vote"
+
+    text = service.status_text(CHAT)
+    assert "Проголосовали: <b>0/6</b>" in text
+
+    voter = game.players[0]
+    ok, _msg = sm.cast_vote(game, voter.user_id, game.players[1].seat)
+    assert ok
+    text = service.status_text(CHAT)
+    assert "Проголосовали: <b>1/6</b>" in text
+    assert "Лидирует" in text
