@@ -174,7 +174,15 @@ class Game:
     # --- текущий день ---
     votes: dict[int, int] = field(default_factory=dict)   # voter -> номер (0 = abstain)
     monk_protected: int | None = None
+    # Этап обсуждения: живые нажимают «Готов голосовать» (в снимок —
+    # рестарт продолжает обсуждение с сохранённой готовностью).
+    discuss_ready: set[int] = field(default_factory=set)
 
     # --- журналы и накопленное ---
     check_log: list[CheckEntry] = field(default_factory=list)
     winner: WinnerInfo | None = None
+    # AFK-флаги за всю партию (для логов и /sm status) — в снимок.
+    afk: set[int] = field(default_factory=set)
+    # Пресет состава (/sm setup N) и быстрый режим (/sm quick) — в снимок.
+    setup: int | None = None
+    quick: bool = False

@@ -69,9 +69,11 @@ class Container:
             timings = Timings(
                 join=s.senseimafia_join_seconds,
                 night=s.senseimafia_night_seconds,
+                discuss=s.senseimafia_discuss_seconds,
                 monk=s.senseimafia_monk_seconds,
                 vote=s.senseimafia_vote_seconds,
                 veto=s.senseimafia_veto_seconds,
+                last_words=s.senseimafia_last_words_seconds,
             )
             self._senseimafia_service = SenseiMafiaService(
                 self.mongo_client, timings=timings)

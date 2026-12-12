@@ -122,6 +122,7 @@ class FakeStatsCol:
 def make_service(**timing) -> SenseiMafiaService:
     base = {"join": 3600.0, "night": 3600.0, "monk": 3600.0,
             "vote": 3600.0, "veto": 3600.0,
+            "discuss": 3600.0, "last_words": 0.05,
             "night_grace": 0.0, "vote_grace": 0.0}
     base.update(timing)
     return SenseiMafiaService(timings=Timings(**base))
@@ -731,3 +732,111 @@ async def test_lobby_join_duration_survives_snapshot():
         assert not restored_service._lobby_tasks[CHAT].done()
     finally:
         await restored_service.shutdown()
+
+
+# --------------------------------------------------------------------------
+# Приоритет 2: /sm cancel — снимок партии удаляется
+# --------------------------------------------------------------------------
+
+async def test_cancel_confirm_deletes_snapshot():
+    service = make_service()
+    service.games_col = FakeGamesCol()
+    bot = FakeBot()
+    await service.open_lobby(bot, CHAT, 3000, "Орг", "org_user")
+    assert CHAT in service.games_col.docs
+
+    # Кнопка подтверждения уходит в чат; отказ — партия живёт.
+    reply = await service.cancel_request(bot, CHAT, 3000)
+    assert "Подтвердите" in reply
+    toast = await service.on_callback(bot, chat_id=CHAT, code="d", arg=0,
+                                      user_id=3000)
+    assert "оставлена" in (toast or "")
+    assert CHAT in service.games_col.docs
+    assert service.get_game(CHAT) is not None
+
+    # Не-организатор не может подтвердить.
+    toast = await service.on_callback(bot, chat_id=CHAT, code="d", arg=1,
+                                      user_id=3001)
+    assert "организатор" in (toast or "")
+    assert CHAT in service.games_col.docs
+
+    # Подтверждение: игра и снимок удалены, чат уведомлён.
+    toast = await service.on_callback(bot, chat_id=CHAT, code="d", arg=1,
+                                      user_id=3000)
+    assert "отменена" in (toast or "")
+    assert CHAT not in service.games_col.docs
+    assert service.get_game(CHAT) is None
+    assert any("Партия отменена" in t for c, t in bot.sent if c == CHAT)
+
+
+# --------------------------------------------------------------------------
+# Приоритет 3: снимки новых полей — тот же документ, без новых коллекций
+# --------------------------------------------------------------------------
+
+async def test_setup_quick_afk_ready_ride_same_document():
+    """Свободный тариф: новые поля живут в существующем снимке,
+    одна коллекция, один _id — новых индексов/запросов нет."""
+    service = make_service()
+    service.games_col = FakeGamesCol()
+    bot = FakeBot()
+    game = make_game(service, ROSTER)
+    game.setup = 6
+    game.quick = True
+    game.discuss_ready = {p.user_id for p in game.players[:2]}
+    game.afk = {game.players[5].user_id}
+    await service._save(game)
+
+    assert set(service.games_col.docs) == {CHAT}
+    doc = service.games_col.docs[CHAT]
+    assert doc["setup"] == 6
+    assert doc["quick"] is True
+    assert len(doc["discuss_ready"]) == 2
+    assert doc["afk"] == [game.players[5].user_id]
+    # И обратно: restore (на свежем сервисе) видит новые поля.
+    service2 = make_service()
+    service2.games_col = service.games_col
+    count = await service2.restore(bot)
+    assert count == 1
+    restored_game = service2.get_game(CHAT)
+    assert restored_game.setup == 6
+    assert restored_game.quick is True
+    assert game.players[5].user_id in restored_game.afk
+    assert len(restored_game.discuss_ready) == 2
+
+
+async def test_restore_discuss_stage_and_ready_set():
+    """Снимок в фазе обсуждения: рестарт возвращает ту же сцену."""
+    service = make_service()
+    service.games_col = FakeGamesCol()
+    bot = FakeBot()
+    game = make_game(service, ROSTER)
+    sm.begin_day(game)
+    game.day_stage = "discuss"
+    ready = sm.alive_players(game)[:3]
+    game.discuss_ready = {p.user_id for p in ready}
+    await service._save(game)
+
+    service2 = make_service()
+    service2.games_col = service.games_col
+    count = await service2.restore(bot)
+    assert count == 1
+    game2 = service2.get_game(CHAT)
+    assert game2.phase is sm.Phase.DAY
+    assert game2.day_stage == "discuss"
+    assert game2.discuss_ready == {p.user_id for p in ready}
+    # Игра продолжается с этого же этапа (без повторного набора).
+    await asyncio.sleep(0.05)
+    assert game2.day_stage == "discuss"
+
+
+def test_free_tier_service_has_no_new_indexes_or_collections():
+    """Снимки: только senseimafia_games, никаких create_index/count."""
+    import inspect
+    import re
+    src = inspect.getsource(svc_module)
+    assert "create_index" not in src
+    assert "count_documents" not in src
+    db_refs = (set(re.findall(r"self\.db\.(\w+)", src))
+               | set(re.findall(r'getattr\(self\.db, "(\w+)"', src)))
+    # Две существующие коллекции и ни одной новой.
+    assert db_refs == {"senseimafia_games", "senseimafia_stats"}

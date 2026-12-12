@@ -637,3 +637,37 @@ def test_premium_emoji_wraps_random_ids():
     assert sm.premium("🍀") == "🍀"
     # Рандом: несколько вызовов дают разные id (3 id, 30 раз).
     assert len({sm.premium("💀") for _ in range(30)}) > 1
+
+
+# --------------------------------------------------------------------------
+# Пресеты состава (/sm setup N)
+# --------------------------------------------------------------------------
+
+def test_build_setup_sizes_and_mafia_ratio():
+    """Ровно N ролей, мафия ⌊N/3⌋ (мин 1), роли из каталога."""
+    for n in (5, 6, 7, 8, 10, 12, 15):
+        deck = sm.build_setup(n)
+        assert len(deck) == n, n
+        maf = sum(1 for r in deck if r in sm.MAFIA_ROLES)
+        assert maf == max(1, n // 3), n
+        assert deck[0] is sm.Role.SHOGUN
+        for role in deck:
+            assert role in sm.ROLE_SPECS
+
+
+def test_build_setup_rejects_out_of_range():
+    import pytest
+    for bad in (4, 16, 0):
+        with pytest.raises(ValueError):
+            sm.build_setup(bad)
+
+
+def test_start_game_uses_setup_deck():
+    game = sm.create_game(-100, 1)
+    for i in range(6):
+        sm.add_player(game, 2000 + i, f"P{i}", None)
+    game.setup = 6
+    sm.start_game(game, rng=random.Random(1))
+    maf = sum(1 for p in game.players if p.role in sm.MAFIA_ROLES)
+    assert maf == 2                      # ⌊6/3⌋
+    assert len(game.players) == 6

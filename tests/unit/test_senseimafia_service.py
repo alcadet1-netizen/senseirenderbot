@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from types import SimpleNamespace
 
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.methods import SendChatAction
@@ -63,6 +64,7 @@ class FakeBot:
 def make_service(**timing) -> SenseiMafiaService:
     base = {"join": 3600.0, "night": 3600.0, "monk": 3600.0,
             "vote": 3600.0, "veto": 3600.0,
+            "discuss": 3600.0, "last_words": 0.05,
             # грейс-паузы в тестах выключены: раннее закрытие мгновенно
             "night_grace": 0.0, "vote_grace": 0.0}
     base.update(timing)
@@ -337,8 +339,9 @@ async def _wait_phase(game: sm.Game, phase: sm.Phase, timeout: float = 5.0):
 
 
 async def test_full_game_night_day_vote_and_finish():
-    """Сквозной прогон: ночь с убийством, день с голосованием, финал."""
-    service = make_service(night=0.5, monk=0.5, vote=0.5, veto=0.5)
+    """Сквозной прогон: ночь, обсуждение, голосование, финал."""
+    service = make_service(night=0.5, monk=0.5, vote=0.5, veto=0.5,
+                           discuss=0.5)
     bot = FakeBot()
     try:
         await service.open_lobby(bot, CHAT, 3000, "Стартер", None)
@@ -367,8 +370,17 @@ async def test_full_game_night_day_vote_and_finish():
         await service.on_callback(bot, chat_id=CHAT, code="r",
                                   arg=victim.seat, user_id=ronin.user_id)
 
-        # --- День: Монах защищает Сёгуна, город вешает Сенсея ---
+        # --- День: обсуждение → Монах → голосование ---
         await _wait_phase(game, sm.Phase.DAY)
+        assert game.day_stage == "discuss"
+        for player in list(sm.alive_players(game)):
+            await service.on_callback(bot, chat_id=CHAT, code="g",
+                                      arg=0, user_id=player.user_id)
+        for _ in range(500):
+            if game.day_stage == "monk":
+                break
+            await asyncio.sleep(0.01)
+        assert game.day_stage == "monk"
         await service.on_callback(bot, chat_id=CHAT, code="w",
                                   arg=shogun.seat, user_id=monk.user_id)
         # Ждём, пока цикл откроет голосование (этап «vote»).
@@ -856,15 +868,399 @@ def test_resolve_sm_args_custom_minutes():
     """Парсинг /sm: цифра — набор на N минут; кривые значения — ошибка."""
     from src.bot.handlers.senseimafia import resolve_sm_args
 
-    assert resolve_sm_args(["10"]) == ("start", 10, None)
-    assert resolve_sm_args(["start", "5"]) == ("start", 5, None)
-    assert resolve_sm_args(["старт", "30"]) == ("start", 30, None)
-    assert resolve_sm_args(["join"]) == ("join", None, None)
-    assert resolve_sm_args(["start"]) == ("start", None, None)
-    assert resolve_sm_args([]) == ("", None, None)
+    assert resolve_sm_args(["10"]) == ("start", 10, None, False)
+    assert resolve_sm_args(["start", "5"]) == ("start", 5, None, False)
+    assert resolve_sm_args(["старт", "30"]) == ("start", 30, None, False)
+    assert resolve_sm_args(["join"]) == ("join", None, None, False)
+    assert resolve_sm_args(["start"]) == ("start", None, None, False)
+    assert resolve_sm_args([]) == ("", None, None, False)
+
+    assert resolve_sm_args(["start", "quick"]) == ("start", None, None, True)
+    assert resolve_sm_args(["start", "быстро"])[3] is True
 
     for bad in (["0"], ["61"], ["start", "0"], ["start", "999"]):
-        action, minutes, error = resolve_sm_args(bad)
+        action, minutes, error, _q = resolve_sm_args(bad)
         assert (action, minutes) == ("", None) and error
-    action, minutes, error = resolve_sm_args(["start", "abc"])
+    action, minutes, error, _q = resolve_sm_args(["start", "abc"])
     assert (action, minutes) == ("", None) and "минут" in error
+
+
+# --------------------------------------------------------------------------
+# Приоритет 1: ночной чат мафии (состав, советы Сёгуна)
+# --------------------------------------------------------------------------
+
+def test_night_prompt_mafia_header_hides_ninja():
+    """Заголовок ночи для мафии: состав (без Ниндзы), живые, кандидаты."""
+    service = make_service()
+    roles = [sm.Role.SHOGUN, sm.Role.RONIN, sm.Role.NINJA,
+             sm.Role.SENSEI, sm.Role.SAMURAI, sm.Role.MONK]
+    game = make_game(service, roles)
+    sm.begin_night(game)
+    shogun = next(p for p in game.players if p.role is sm.Role.SHOGUN)
+    ronin = next(p for p in game.players if p.role is sm.Role.RONIN)
+    ninja = next(p for p in game.players if p.role is sm.Role.NINJA)
+
+    text, _kb = service._night_prompt(game, shogun, remaining=120)
+    assert "⏱ Осталось ≈120 сек" in text
+    mline = next(line for line in text.split("\n")
+                 if "Состав мафии" in line)
+    assert f"#{shogun.seat}" in mline and f"#{ronin.seat}" in mline
+    assert f"#{ninja.seat}" not in mline          # Ниндзя скрыт
+    cline = next(line for line in text.split("\n")
+                 if "Кандидаты" in line)
+    assert f"#{ninja.seat}" in cline              # для всех он «город»
+    assert "Живые:" in text
+
+    # Ронин и Ниндзя видят тот же заголовок (ночь-чат мафии).
+    for viewer in (ronin, ninja):
+        vtext, _ = service._night_prompt(game, viewer)
+        assert "Состав мафии" in vtext
+
+
+async def test_ronin_advice_reaches_shogun_separate_message():
+    """Ронин голосует → Сёгун видит совет в отдельном сообщении;
+    Ниндза советует анонимно; финальный выбор жертвы — за Сёгуном."""
+    service = make_service()
+    bot = FakeBot()
+    roles = [sm.Role.SHOGUN, sm.Role.RONIN, sm.Role.NINJA,
+             sm.Role.SENSEI, sm.Role.SAMURAI, sm.Role.BONSAI]
+    game = make_game(service, roles)
+    sm.begin_night(game)
+    shogun = next(p for p in game.players if p.role is sm.Role.SHOGUN)
+    ronin = next(p for p in game.players if p.role is sm.Role.RONIN)
+    ninja = next(p for p in game.players if p.role is sm.Role.NINJA)
+    victim = next(p for p in game.players
+                  if p.role in (sm.Role.SENSEI, sm.Role.BONSAI))
+
+    await service._announce_night(bot, game)
+    # Отдельное сообщение советов ушло Сёгуну.
+    digest = [t for uid, t in bot.sent if uid == shogun.user_id]
+    assert any("Советы мафии" in t for t in digest)
+    assert service._advice_msg.get(CHAT) is not None
+
+    # Ронин советует — Сёгун видит поимённо.
+    await service.on_callback(bot, chat_id=CHAT, code="r",
+                              arg=victim.seat, user_id=ronin.user_id)
+    edited = [t for uid, _m, t in bot.edited if uid == shogun.user_id]
+    assert any(f"Ронин #{ronin.seat} советует #{victim.seat}" in t
+               for t in edited)
+
+    # Ниндза советует — без имени (источник скрыт).
+    await service.on_callback(bot, chat_id=CHAT, code="n",
+                              arg=victim.seat, user_id=ninja.user_id)
+    edited = [t for uid, _m, t in bot.edited if uid == shogun.user_id]
+    assert any("источник неизвестен" in t for t in edited)
+    assert not any(f"Ниндзя #{ninja.seat}" in t for t in edited)
+
+    # Сёгун финализирует выбор жертвы — она уходит в resolve_night.
+    await service.on_callback(bot, chat_id=CHAT, code="m",
+                              arg=victim.seat, user_id=shogun.user_id)
+    assert game.night[shogun.user_id].target == victim.seat
+    assert game.night[shogun.user_id].kind is sm.NightKind.MAFIA
+
+
+# --------------------------------------------------------------------------
+# Приоритет 1: фаза обсуждения
+# --------------------------------------------------------------------------
+
+async def test_discuss_phase_closes_early_when_all_ready():
+    service = make_service(discuss=30.0)
+    bot = FakeBot()
+    game = make_game(service, ROSTER)
+    sm.begin_day(game)
+    game.day_stage = "discuss"
+    task = asyncio.create_task(service._discuss_step(bot, game))
+    await asyncio.sleep(0.05)
+    texts = [t for c, t in bot.sent if c == CHAT]
+    assert any("Обсуждение" in t and "0/6" in t for t in texts)
+
+    alive = list(sm.alive_players(game))
+    for player in alive[:-1]:
+        reply = await service.on_callback(bot, chat_id=CHAT, code="g",
+                                          arg=0,
+                                          user_id=player.user_id)
+        assert "Готовы" in reply
+    # Ещё не все — окно живёт.
+    assert not task.done()
+    await service.on_callback(bot, chat_id=CHAT, code="g", arg=0,
+                              user_id=alive[-1].user_id)
+    await asyncio.wait_for(task, timeout=2.0)
+    assert game.discuss_ready == {p.user_id for p in alive}
+    closed = [t for _c, _m, t in bot.edited if "завершено" in t]
+    assert closed and "6/6" in closed[0]
+
+    # Снятие готовности до закрытия.
+    game2 = make_game(service, ROSTER)
+    sm.begin_day(game2)
+    game2.day_stage = "discuss"
+    task2 = asyncio.create_task(service._discuss_step(bot, game2))
+    await asyncio.sleep(0.05)
+    uid = sm.alive_players(game2)[0].user_id
+    await service.on_callback(bot, chat_id=CHAT, code="g", arg=0,
+                              user_id=uid)
+    reply = await service.on_callback(bot, chat_id=CHAT, code="g", arg=0,
+                                      user_id=uid)
+    assert "снята" in reply
+    assert uid not in game2.discuss_ready
+    task2.cancel()
+    try:
+        await task2
+    except asyncio.CancelledError:
+        pass
+
+
+async def test_discuss_phase_closes_by_timer_without_votes():
+    service = make_service(discuss=0.2)
+    bot = FakeBot()
+    game = make_game(service, ROSTER)
+    sm.begin_day(game)
+    game.day_stage = "discuss"
+    await asyncio.wait_for(
+        service._discuss_step(bot, game), timeout=2.0)
+    closed = [t for _c, _m, t in bot.edited if "завершено" in t]
+    assert closed and "0/6" in closed[0]
+
+
+def test_status_shows_discuss_and_afk():
+    service = make_service()
+    game = make_game(service, ROSTER)
+    sm.begin_day(game)
+    game.day_stage = "discuss"
+    game.afk.add(game.players[0].user_id)
+    text = service.status_text(CHAT)
+    assert "обсуждение" in text
+    assert "AFK" in text and f"#{game.players[0].seat}" in text
+    # Мёртвый в статусе — окно последнего слова видно.
+    service._last_words[CHAT] = {"allowed": {1}, "used": set()}
+    text = service.status_text(CHAT)
+    assert "последнее слово" in text
+    service._last_words.pop(CHAT, None)
+
+
+# --------------------------------------------------------------------------
+# Приоритет 1: последнее слово
+# --------------------------------------------------------------------------
+
+class FakeDeadMsg:
+    """Сообщение в чате: только то, что нужно service.handle_dead_message."""
+
+    def __init__(self, chat_id: int, user_id: int, text: str):
+        self.chat = SimpleNamespace(id=chat_id, type="group")
+        self.from_user = SimpleNamespace(id=user_id, is_bot=False)
+        self.text = text
+        self.deleted = False
+
+    async def delete(self):
+        self.deleted = True
+
+
+async def test_last_words_record_then_block():
+    service = make_service(last_words=0.3)
+    bot = FakeBot()
+    game = make_game(service, ROSTER)
+    dead = game.players[0]
+    dead.alive = False
+    alive_uid = sm.alive_players(game)[0].user_id
+
+    # Живой пишет — фильтр/handler его не трогает (guard в сервисе).
+    alive_msg = FakeDeadMsg(CHAT, alive_uid, "я живой")
+    await service.handle_dead_message(bot, alive_msg)
+    assert not alive_msg.deleted
+
+    # До окна — мёртвому молчать: удаление без репоста.
+    early = FakeDeadMsg(CHAT, dead.user_id, "спам")
+    await service.handle_dead_message(bot, early)
+    assert early.deleted
+    assert not any("Последнее слово" in t for c, t in bot.sent if c == CHAT)
+
+    task = asyncio.create_task(
+        service._last_words_window(bot, game, [dead.user_id]))
+    await asyncio.sleep(0.05)
+    assert CHAT in service._last_words
+    assert any("Последнее слово" in t for c, t in bot.sent if c == CHAT)
+
+    # В окне — одно сообщение репостится с префиксом.
+    word = FakeDeadMsg(CHAT, dead.user_id, "прощайте, город")
+    await service.handle_dead_message(bot, word)
+    assert word.deleted
+    reposts = [t for c, t in bot.sent if c == CHAT]
+    assert any("Последнее слово" in t and "прощайте, город" in t
+               for t in reposts)
+    # Окно закрылось досрочно — все написали.
+    await asyncio.wait_for(task, timeout=2.0)
+    assert CHAT not in service._last_words
+
+    # После окна — опять блок.
+    late = FakeDeadMsg(CHAT, dead.user_id, "и ещё раз")
+    await service.handle_dead_message(bot, late)
+    assert late.deleted
+    assert not any("и ещё раз" in t for c, t in bot.sent if c == CHAT)
+
+
+# --------------------------------------------------------------------------
+# Приоритет 2: /sm setup, /sm kick, /sm quick
+# --------------------------------------------------------------------------
+
+async def test_setup_six_blocks_start_until_six_join():
+    service = make_service()
+    bot = FakeBot()
+    reply = await service.set_setup(bot, CHAT, 6)
+    assert "6" in reply and "мафия 2" in reply
+
+    await service.open_lobby(bot, CHAT, 3000, "Орг", None)
+    for uid in range(3001, 3005):          # всего 5 — пресет не выполним
+        await service.join(bot, CHAT, uid, f"I{uid}", None)
+    reply = await service.start_now(bot, CHAT, 3000)
+    game = service.get_game(CHAT)
+    assert "ровно 6" in reply
+    assert game.phase is sm.Phase.LOBBY    # старт отменён, набор жив
+    assert any("стол настроен на 6" in t for c, t in bot.sent if c == CHAT)
+
+    await service.join(bot, CHAT, 3005, "I3005", None)   # шестой
+    reply = await service.start_now(bot, CHAT, 3000)
+    assert "Игра запущена" in reply
+    game = service.get_game(CHAT)
+    maf = sum(1 for p in game.players if p.role in sm.MAFIA_ROLES)
+    assert maf == 2                       # композиция пресета, не дефолт
+
+    # Снятие пресета — команда off.
+    service2 = make_service()
+    bot2 = FakeBot()
+    reply = await service2.set_setup(bot2, CHAT, 8)
+    assert "8" in reply
+    reply = await service2.set_setup(bot2, CHAT, None)
+    assert "снята" in reply
+    assert service2._setup.get(CHAT) is None
+
+
+async def test_kick_removes_player_from_lobby():
+    service = make_service()
+    bot = FakeBot()
+    await service.open_lobby(bot, CHAT, 3000, "Орг", "org_user")
+    await service.join(bot, CHAT, 3001, "Игрок", "player1")
+    await service.join(bot, CHAT, 3002, "Ещё", "player2")
+
+    reply = await service.kick(bot, CHAT, 3001, "@player1")
+    assert "организатор" in reply          # не-организатор не кикает
+
+    reply = await service.kick(bot, CHAT, 3000, "@player1")
+    assert "исключён" in reply
+    game = service.get_game(CHAT)
+    assert all(p.user_id != 3001 for p in game.players)
+
+    assert "не найден" in await service.kick(bot, CHAT, 3000, "@ghost")
+    reply = await service.kick(bot, CHAT, 3000, "@org_user")
+    assert "нельзя" in reply
+    # Только в наборе.
+    sm.begin_night(game)
+    assert "набора" in await service.kick(bot, CHAT, 3000, "@player2")
+
+
+def test_quick_timings_scale_by_point_four():
+    """Все окна ×0.4; набор — max(40, 90×0.4) = 40 сек."""
+    service = SenseiMafiaService()
+    tm = service._quick_timings
+    assert tm.join == 40.0
+    assert tm.night == 60.0
+    assert tm.discuss == 24.0
+    assert tm.vote == 24.0
+    assert tm.veto == 10.0
+    assert tm.monk == 45.0 * 0.4
+
+
+async def test_quick_toggle_flows_into_game():
+    service = make_service()
+    bot = FakeBot()
+    reply = await service.set_quick(bot, CHAT, True)
+    assert "Быстрый режим включён" in reply
+    assert str(int(service._quick_timings.night)) in reply
+    await service.open_lobby(bot, CHAT, 3000, "Орг", None)
+    game = service.get_game(CHAT)
+    assert game.quick is True
+    assert service._tm(game) is service._quick_timings
+    assert any("Быстрый" in t for c, t in bot.sent if c == CHAT)
+
+    reply = await service.set_quick(bot, CHAT, False)
+    assert "выключен" in reply
+    assert service.get_game(CHAT).quick is False
+    assert service._tm(service.get_game(CHAT)) is service.timings
+
+
+# --------------------------------------------------------------------------
+# Приоритет 2: AFK
+# --------------------------------------------------------------------------
+
+async def test_night_afk_autoskip_partial(caplog):
+    """Не сходили >2/3 ночи — автопропуск, день наступает, флаги в AFK."""
+    import logging
+    service = make_service(night=0.3)
+    bot = FakeBot()
+    caplog.set_level(logging.INFO)
+    await service.open_lobby(bot, CHAT, 3000, "Орг", None)
+    for uid in range(3001, 3006):
+        await service.join(bot, CHAT, uid, f"I{uid}", None)
+    await service.start_now(bot, CHAT, 3000)
+    game = service.get_game(CHAT)
+    await _wait_phase(game, sm.Phase.NIGHT)
+    shogun = next(p for p in game.players if p.role is sm.Role.SHOGUN)
+    victim = next(p for p in game.players if p.role is sm.Role.BONSAI)
+    await service.on_callback(bot, chat_id=CHAT, code="m",
+                              arg=victim.seat, user_id=shogun.user_id)
+    # Остальные молчат → на 2/3 ночи фаза закрывается сама.
+    await _wait_phase(game, sm.Phase.DAY, timeout=3.0)
+    required = sm.night_required(game)
+    assert shogun.user_id not in game.afk
+    assert (required - {shogun.user_id}) <= game.afk
+    assert any("night AFK" in r.getMessage() for r in caplog.records)
+    assert not victim.alive                # убийство Сёгуна применилось
+
+
+async def test_night_all_afk_stops_as_draw(caplog):
+    import logging
+    service = make_service(night=0.3)
+    bot = FakeBot()
+    caplog.set_level(logging.INFO)
+    await service.open_lobby(bot, CHAT, 3000, "Орг", None)
+    for uid in range(3001, 3006):
+        await service.join(bot, CHAT, uid, f"I{uid}", None)
+    await service.start_now(bot, CHAT, 3000)
+    game = service.get_game(CHAT)
+    await _wait_phase(game, sm.Phase.NIGHT)
+    # Никто не действует вообще.
+    await _wait_phase(game, sm.Phase.ENDED, timeout=3.0)
+    assert game.winner is not None and game.winner.draw
+    assert any("Партия приостановлена" in t
+               for c, t in bot.sent if c == CHAT)
+    assert any("all-AFK" in r.getMessage() for r in caplog.records)
+
+
+async def test_vote_afk_flags_non_voters_without_stop():
+    service = make_service(vote=0.3)
+    bot = FakeBot()
+    game = make_game(service, ROSTER)
+    sm.begin_day(game)
+    game.day_stage = "vote"
+    alive = list(sm.alive_players(game))
+    voter, target = alive[0], alive[1]
+    await service.on_callback(bot, chat_id=CHAT, code="v",
+                              arg=target.seat, user_id=voter.user_id)
+    await asyncio.wait_for(service._vote_step(bot, game), timeout=2.0)
+    # Голос есть — партия не останавливается, молчавшие в AFK.
+    assert game.winner is None
+    non_voters = {p.user_id for p in alive} - {voter.user_id}
+    assert non_voters <= game.afk
+    assert voter.user_id not in game.afk
+    assert sm.tally_votes(game).counts
+
+
+async def test_vote_zero_votes_all_afk_stops_as_draw():
+    service = make_service(vote=0.3)
+    bot = FakeBot()
+    game = make_game(service, ROSTER)
+    sm.begin_day(game)
+    game.day_stage = "vote"
+    await asyncio.wait_for(service._vote_step(bot, game), timeout=2.0)
+    assert game.winner is not None and game.winner.draw
+    assert {p.user_id for p in sm.alive_players(game)} <= game.afk
+    assert any("Партия приостановлена" in t
+               for c, t in bot.sent if c == CHAT)

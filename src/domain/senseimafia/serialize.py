@@ -23,7 +23,7 @@ from .models import (
 from .roles import Role
 
 # Этапы дневной фазы — по ним сервис возобновляет день после рестарта.
-DAY_STAGES: frozenset[str] = frozenset({"", "monk", "vote", "veto"})
+DAY_STAGES: frozenset[str] = frozenset({"", "discuss", "monk", "vote", "veto"})
 
 
 def _role(value: Any) -> Role | None:
@@ -121,6 +121,10 @@ def game_to_doc(game: Game) -> dict:
         "hidden_seats": sorted(game.hidden_seats),
         "votes": {str(uid): seat for uid, seat in game.votes.items()},
         "monk_protected": game.monk_protected,
+        "discuss_ready": sorted(game.discuss_ready),
+        "afk": sorted(game.afk),
+        "setup": game.setup,
+        "quick": bool(game.quick),
         "check_log": [
             {
                 "cycle": entry.cycle,
@@ -176,6 +180,12 @@ def game_from_doc(doc: dict) -> Game | None:
         game.votes = {int(uid): int(seat)
                       for uid, seat in (doc.get("votes") or {}).items()}
         game.monk_protected = doc.get("monk_protected")
+        game.discuss_ready = _int_set(doc.get("discuss_ready"))
+        game.afk = _int_set(doc.get("afk"))
+        setup = doc.get("setup")
+        game.setup = (int(setup)
+                      if isinstance(setup, int) and setup > 0 else None)
+        game.quick = bool(doc.get("quick"))
 
         for raw in doc.get("check_log") or []:
             game.check_log.append(CheckEntry(

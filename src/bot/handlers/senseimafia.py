@@ -14,6 +14,7 @@ from aiogram.types import CallbackQuery, Message
 
 from src.core.config import settings
 from src.core.container import Container
+from src.domain import senseimafia as sm
 from src.services.senseimafia_service import help_text, rules_text
 
 logger = logging.getLogger(__name__)
@@ -33,32 +34,70 @@ ALIASES = {
     "roles": "roles", "роли": "roles", "роль": "roles",
     "rules": "rules", "правила": "rules",
     "help": "help", "помощь": "help", "хелп": "help",
+    "setup": "setup", "состав": "setup", "пресет": "setup",
+    "quick": "quick", "быстро": "quick", "быстрый": "quick",
+    "cancel": "cancel",
+    "kick": "kick", "кик": "kick", "исключить": "kick",
 }
 
 
-def resolve_sm_args(args: list[str]) -> tuple[str, int | None, str | None]:
-    """Разобрать аргументы /sm → (действие, минуты набора, текст ошибки).
+QUICK_TOKENS = frozenset({"quick", "быстро", "быстрый"})
+SETUP_OFF_TOKENS = frozenset({"off", "сброс", "сбросить", "нет", "default"})
 
-    /sm 10 и /sm start 10 — набор на 10 минут (1–60); без числа —
-    стандартное окно из Timings.join.
+
+def resolve_sm_args(args: list[str]
+                    ) -> tuple[str, int | None, str | None, bool]:
+    """Разобрать аргументы /sm → (действие, минуты, ошибка, quick).
+
+    /sm 10 и /sm start 10 — набор на 10 минут (1–60);
+    /sm start quick — быстрый режим; без числа — стандартное окно.
     """
     raw = args[0].lower() if args else ""
     action = ALIASES.get(raw, "")
     minutes: int | None = None
+    quick = False
     if raw and not action and raw.isdigit():
         action, minutes = "start", int(raw)
     elif action == "start" and len(args) > 1:
-        if args[1].isdigit():
+        token = args[1].lower()
+        if token in QUICK_TOKENS:
+            quick = True
+        elif args[1].isdigit():
             minutes = int(args[1])
         else:
             return "", None, (
-                "Длительность набора — целое число минут от 1 до 60.\n"
-                "Например: /sm start 10 или /sm 10.")
+                "Длительность набора — целое число минут от 1 до 60 "
+                "или quick.\nНапример: /sm start 10, /sm start quick "
+                "или /sm 10."), False
     if minutes is not None and not 1 <= minutes <= 60:
         return "", None, (
             "Длительность набора — от 1 до 60 минут.\n"
-            "Например: /sm 10 — набор на 10 минут.")
-    return action, minutes, None
+            "Например: /sm 10 — набор на 10 минут."), False
+    return action, minutes, None, quick
+
+
+class DeadPlayerFilter(BaseFilter):
+    """Текст уже выбывшего игрока в игровом чате.
+
+    Мёртвым в чате игры не писать: окно последнего слова обслуживает
+    service.handle_dead_message, остальное удаляется. Живые, зрители,
+    команды (/…) и ЛС проходят мимо — фильтр False, цепочка продолжается.
+    """
+
+    async def __call__(self, message: Message, container: Container) -> bool:
+        if not message.text or message.text.startswith("/"):
+            return False
+        chat = message.chat
+        if chat.type not in ("group", "supergroup"):
+            return False
+        user = message.from_user
+        if user is None or user.is_bot:
+            return False
+        game = container.senseimafia_service.get_game(chat.id)
+        if game is None:
+            return False
+        player = sm.player_by_user(game, user.id)
+        return player is not None and not player.alive
 
 
 class OrigamiDraftFilter(BaseFilter):
@@ -93,7 +132,7 @@ async def cmd_sm(message: Message, command: CommandObject,
     service = container.senseimafia_service
     args = (command.args or "").strip().split()
     raw = args[0].lower() if args else ""
-    action, minutes, parse_error = resolve_sm_args(args)
+    action, minutes, parse_error, quick = resolve_sm_args(args)
     in_group = message.chat.type in ("group", "supergroup")
     user = message.from_user
     if user is None:
@@ -161,7 +200,32 @@ async def cmd_sm(message: Message, command: CommandObject,
 
     chat_id = message.chat.id
 
-    if action == "start":
+    if action == "setup":
+        if len(args) > 1 and args[1].lower() in SETUP_OFF_TOKENS:
+            reply = await service.set_setup(bot, chat_id, None)
+        elif len(args) > 1:
+            if args[1].isdigit():
+                reply = await service.set_setup(bot, chat_id,
+                                                int(args[1]))
+            else:
+                reply = ("Укажите размер стола: /sm setup 6 "
+                         "(или /sm setup off).")
+        else:
+            reply = service.setup_text(chat_id)
+    elif action == "quick":
+        off = len(args) > 1 and args[1].lower() in SETUP_OFF_TOKENS
+        reply = await service.set_quick(bot, chat_id, not off)
+    elif action == "cancel":
+        reply = await service.cancel_request(bot, chat_id, user.id)
+    elif action == "kick":
+        if len(args) < 2:
+            reply = "Укажите игрока: /sm kick @username"
+        else:
+            reply = await service.kick(bot, chat_id, user.id, args[1])
+    elif action == "start":
+        if quick:
+            # /sm start quick — быстрый режим для этой партии.
+            await service.set_quick(bot, chat_id, True)
         reply = await service.open_lobby(
             bot, chat_id, user.id, user.full_name, user.username,
             join_seconds=(minutes * 60.0) if minutes else None)
@@ -186,6 +250,18 @@ async def cmd_sm(message: Message, command: CommandObject,
             f"Неизвестная подкоманда: <b>{raw}</b>\n\n" + help_text()
         )
     await message.answer(reply)
+
+
+@router.message(DeadPlayerFilter())
+async def dead_player_message(message: Message, container: Container,
+                              bot: Bot) -> None:
+    """Мёртвым в игровом чате не писать: последнее слово или удаление."""
+    try:
+        await container.senseimafia_service.handle_dead_message(bot,
+                                                                message)
+    except Exception:
+        logger.exception("senseimafia: dead message failed chat=%s",
+                         message.chat.id)
 
 
 @router.message(OrigamiDraftFilter(), F.chat.type == "private")

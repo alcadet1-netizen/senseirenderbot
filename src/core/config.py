@@ -100,6 +100,10 @@ class Settings(BaseSettings):
                                              alias="SENSEIMAFIA_VOTE_SECONDS")
     senseimafia_veto_seconds: float = Field(default=25.0, gt=0,
                                              alias="SENSEIMAFIA_VETO_SECONDS")
+    senseimafia_discuss_seconds: float = Field(default=60.0, gt=0,
+                                               alias="SENSEIMAFIA_DISCUSS_SECONDS")
+    senseimafia_last_words_seconds: float = Field(default=20.0, gt=0,
+                                                  alias="SENSEIMAFIA_LAST_WORDS_SECONDS")
 
     # BANK
     bank_initial_coins: float = Field(default=1_000_000_000.0, alias="BANK_INITIAL_COINS")

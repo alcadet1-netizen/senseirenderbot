@@ -229,6 +229,35 @@ def mafia_count_for(players: int) -> int:
     return max(2, round(players / 4.5))
 
 
+# Пресеты, которые показывает /sm setup без аргументов.
+SETUP_SIZES: tuple[int, ...] = (5, 6, 8, 10, 12, 15)
+
+
+def setup_mafia_count(players: int) -> int:
+    """Мафия пресета: ⌊N/3⌋, минимум 1 (см. docs/SENSEIMAFIA.md §7)."""
+    return max(1, players // 3)
+
+
+def build_setup(players: int) -> list[Role]:
+    """Колода пресета /sm setup N: ровно N ролей, мафия ⌊N/3⌋ (мин 1),
+    остальные — особые роли по приоритету и Бонсай-заполнитель."""
+    if not MIN_PLAYERS <= players <= MAX_PLAYERS:
+        raise ValueError(
+            f"setup players must be {MIN_PLAYERS}..{MAX_PLAYERS}, "
+            f"got {players}")
+    maf = setup_mafia_count(players)
+    slots = players - maf
+    specials: list[Role] = []
+    for role, min_n in _SPECIAL_SLOTS:
+        if len(specials) >= slots:
+            break
+        if players >= min_n:
+            specials.append(role)
+    deck = [Role.SHOGUN] + [Role.RONIN] * (maf - 1) + specials
+    deck += [Role.BONSAI] * (players - len(deck))
+    return deck
+
+
 def build_deck(players: int) -> list[Role]:
     """Колода на N игроков: Сёгун + ронины + особые роли + Бонсай-заполнитель.
 
