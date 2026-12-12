@@ -39,6 +39,7 @@ from .roles import (
     Role,
     alignment_of,
     build_deck,
+    build_setup,
 )
 
 __all__ = [
@@ -137,8 +138,11 @@ def assign_roles(game: Game, roles: list[Role], rng: random.Random | None = None
 
 
 def start_game(game: Game, rng: random.Random | None = None) -> None:
-    """Собрать колоду по числу игроков и раздать роли."""
-    assign_roles(game, build_deck(len(game.players)), rng=rng)
+    """Собрать колоду и раздать роли: пресет /sm setup, если задан."""
+    deck = (build_setup(game.setup)
+            if game.setup is not None
+            else build_deck(len(game.players)))
+    assign_roles(game, deck, rng=rng)
 
 
 # ---------------------------------------------------------------------------
@@ -569,6 +573,7 @@ def begin_day(game: Game) -> None:
     game.phase = Phase.DAY
     game.votes.clear()
     game.monk_protected = None
+    game.discuss_ready.clear()
 
 
 def monk_candidates(game: Game) -> list[Player]:

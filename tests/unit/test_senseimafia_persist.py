@@ -39,6 +39,9 @@ class FakeBot:
         self.sent.append((chat_id, text))
         return FakeMessage(self._seq)
 
+    async def send_chat_action(self, chat_id, action, **kwargs):
+        return True
+
     async def edit_message_text(self, text, chat_id, message_id, **kwargs):
         pass
 
@@ -97,6 +100,7 @@ class FakeStatsCol:
         self._docs = list(docs)
         self.fail = fail
         self.find_calls = 0
+        self.find_one_calls = 0
 
     def find(self, flt):
         self.find_calls += 1
@@ -104,10 +108,22 @@ class FakeStatsCol:
             raise RuntimeError("mongo down")
         return FakeSortCursor(self._docs)
 
+    async def find_one(self, flt):
+        self.find_one_calls += 1
+        if self.fail:
+            raise RuntimeError("mongo down")
+        _id = flt.get("_id")
+        for doc in self._docs:
+            if doc.get("_id") == _id:
+                return dict(doc)
+        return None
+
 
 def make_service(**timing) -> SenseiMafiaService:
     base = {"join": 3600.0, "night": 3600.0, "monk": 3600.0,
-            "vote": 3600.0, "veto": 3600.0}
+            "vote": 3600.0, "veto": 3600.0,
+            "discuss": 3600.0, "last_words": 0.05,
+            "night_grace": 0.0, "vote_grace": 0.0}
     base.update(timing)
     return SenseiMafiaService(timings=Timings(**base))
 
@@ -667,3 +683,175 @@ async def test_top_text_medals_for_podium():
     assert "🥈" in lines[2] and "tg://emoji?id=" in lines[2]
     assert "🥉" in lines[3] and "tg://emoji?id=" in lines[3]
     assert lines[4].startswith("4.")              # с 4-го — обычные цифры
+
+
+async def test_my_stats_text_personal_record():
+    """Личная статистика: один find_one по _id, частая роль из счётчиков."""
+    stats = FakeStatsCol(docs=[
+        {"_id": 7, "name": "A", "username": "", "wins": 3, "games": 5,
+         "roles": {"sensei": 3, "bonsai": 2}},
+    ])
+    service = make_service()
+    service.db = SimpleNamespace(senseimafia_stats=stats)
+    text = await service.my_stats_text(7)
+    assert "Игр: <b>5</b>" in text and "Побед: <b>3</b>" in text
+    assert "60%" in text
+    assert "Сенсей" in text                    # частая роль
+    assert stats.find_one_calls == 1           # ровно один индексный read
+
+    assert "ни одной" in await service.my_stats_text(999)
+    service.db = SimpleNamespace(
+        senseimafia_stats=FakeStatsCol(fail=True))
+    assert "недоступна" in await service.my_stats_text(7)
+    service.db = None
+    assert "недоступна" in await service.my_stats_text(7)
+
+
+async def test_lobby_join_duration_survives_snapshot():
+    """Кастомное окно (/sm 10) пишется в снимок и переживает рестарт."""
+    service = make_service()
+    col = FakeGamesCol()
+    service.games_col = col
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None,
+                                 join_seconds=600.0)
+        assert col.docs[CHAT]["lobby_join"] == 600.0
+    finally:
+        await service.shutdown()
+
+    # «Рестарт»: новый сервис поднимает набор из снимка со своим окном.
+    restored_service = make_service()
+    restored_service.games_col = col
+    restored_bot = FakeBot()
+    try:
+        assert await restored_service.restore(restored_bot) == 1
+        _started, duration = restored_service._lobby_window[CHAT]
+        assert duration == 600.0
+        assert any("10 мин" in t for _, t in restored_bot.sent)
+        assert not restored_service._lobby_tasks[CHAT].done()
+    finally:
+        await restored_service.shutdown()
+
+
+# --------------------------------------------------------------------------
+# Приоритет 2: /sm cancel — снимок партии удаляется
+# --------------------------------------------------------------------------
+
+async def test_cancel_confirm_deletes_snapshot():
+    service = make_service()
+    service.games_col = FakeGamesCol()
+    bot = FakeBot()
+    await service.open_lobby(bot, CHAT, 3000, "Орг", "org_user")
+    assert CHAT in service.games_col.docs
+
+    # Кнопка подтверждения уходит в чат; отказ — партия живёт.
+    reply = await service.cancel_request(bot, CHAT, 3000)
+    assert "Подтвердите" in reply
+    toast = await service.on_callback(bot, chat_id=CHAT, code="d", arg=0,
+                                      user_id=3000)
+    assert "оставлена" in (toast or "")
+    assert CHAT in service.games_col.docs
+    assert service.get_game(CHAT) is not None
+
+    # Не-организатор не может подтвердить.
+    toast = await service.on_callback(bot, chat_id=CHAT, code="d", arg=1,
+                                      user_id=3001)
+    assert "организатор" in (toast or "")
+    assert CHAT in service.games_col.docs
+
+    # Подтверждение: игра и снимок удалены, чат уведомлён.
+    toast = await service.on_callback(bot, chat_id=CHAT, code="d", arg=1,
+                                      user_id=3000)
+    assert "отменена" in (toast or "")
+    assert CHAT not in service.games_col.docs
+    assert service.get_game(CHAT) is None
+    assert any("Партия отменена" in t for c, t in bot.sent if c == CHAT)
+
+
+# --------------------------------------------------------------------------
+# Приоритет 3: снимки новых полей — тот же документ, без новых коллекций
+# --------------------------------------------------------------------------
+
+async def test_setup_quick_afk_ready_ride_same_document():
+    """Свободный тариф: новые поля живут в существующем снимке,
+    одна коллекция, один _id — новых индексов/запросов нет."""
+    service = make_service()
+    service.games_col = FakeGamesCol()
+    bot = FakeBot()
+    game = make_game(service, ROSTER)
+    game.setup = 6
+    game.quick = True
+    game.discuss_ready = {p.user_id for p in game.players[:2]}
+    game.afk = {game.players[5].user_id}
+    await service._save(game)
+
+    assert set(service.games_col.docs) == {CHAT}
+    doc = service.games_col.docs[CHAT]
+    assert doc["setup"] == 6
+    assert doc["quick"] is True
+    assert len(doc["discuss_ready"]) == 2
+    assert doc["afk"] == [game.players[5].user_id]
+    # И обратно: restore (на свежем сервисе) видит новые поля.
+    service2 = make_service()
+    service2.games_col = service.games_col
+    count = await service2.restore(bot)
+    assert count == 1
+    restored_game = service2.get_game(CHAT)
+    assert restored_game.setup == 6
+    assert restored_game.quick is True
+    assert game.players[5].user_id in restored_game.afk
+    assert len(restored_game.discuss_ready) == 2
+
+
+async def test_restore_discuss_stage_and_ready_set():
+    """Снимок в фазе обсуждения: рестарт возвращает ту же сцену."""
+    service = make_service()
+    service.games_col = FakeGamesCol()
+    bot = FakeBot()
+    game = make_game(service, ROSTER)
+    sm.begin_day(game)
+    game.day_stage = "discuss"
+    ready = sm.alive_players(game)[:3]
+    game.discuss_ready = {p.user_id for p in ready}
+    await service._save(game)
+
+    service2 = make_service()
+    service2.games_col = service.games_col
+    count = await service2.restore(bot)
+    assert count == 1
+    game2 = service2.get_game(CHAT)
+    assert game2.phase is sm.Phase.DAY
+    assert game2.day_stage == "discuss"
+    assert game2.discuss_ready == {p.user_id for p in ready}
+    # Игра продолжается с этого же этапа (без повторного набора).
+    await asyncio.sleep(0.05)
+    assert game2.day_stage == "discuss"
+
+
+def test_free_tier_service_has_no_new_indexes_or_collections():
+    """Снимки: только senseimafia_games, никаких create_index/count."""
+    import inspect
+    import re
+    src = inspect.getsource(svc_module)
+    assert "create_index" not in src
+    assert "count_documents" not in src
+    db_refs = (set(re.findall(r"self\.db\.(\w+)", src))
+               | set(re.findall(r'getattr\(self\.db, "(\w+)"', src)))
+    # Две существующие коллекции и ни одной новой.
+    assert db_refs == {"senseimafia_games", "senseimafia_stats"}
+
+
+def test_winner_note_round_trips_in_snapshot():
+    """AFK-остановка (WinnerInfo.note) переживает снимок и restore."""
+    service = make_service()
+    game = make_game(service, ROSTER)
+    game.winner = sm.WinnerInfo(
+        alignment=None, winners=[], draw=True,
+        note="Партия приостановлена: нет активности. Ничья.")
+    doc = sm.game_to_doc(game)
+    restored = sm.game_from_doc(doc)
+    assert restored is not None
+    assert restored.winner is not None
+    assert restored.winner.draw
+    assert "нет активности" in restored.winner.note
