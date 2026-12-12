@@ -1486,3 +1486,84 @@ async def test_lobby_status_shows_decision_state():
         assert "осталось" not in text.split("Фаза:")[1].split("\n")[0]
     finally:
         await service.stop(bot, CHAT)
+
+
+# --------------------------------------------------------------------------
+# Перепроверка: урегулирование уведомления о недоборе и живой остаток
+# обсуждения
+# --------------------------------------------------------------------------
+
+async def test_begin_settles_prompt_on_successful_start():
+    """Старт в обход окна решения (/sm go, добор до MAX) снимает
+    уведомление о недоборе — в чате не остаётся протухших кнопок."""
+    service = make_service()
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Орг", None)
+        for uid in range(3001, 3005):
+            await service.join(bot, CHAT, uid, f"I{uid}", None)
+        # Симулируем активное окно решения (промпт уже показан).
+        prompt_id = await service._say(bot, CHAT, "🙅 Набор не набрался…",
+                                       None)
+        service._lobby_prompt[CHAT] = prompt_id
+        reply = await service.start_now(bot, CHAT, 3000)
+        assert "Игра запущена" in reply
+        assert CHAT not in service._lobby_prompt
+        edited = [t for c, _m, t in bot.edited if c == CHAT]
+        assert any("Набор набран" in t for t in edited)
+        game = service.get_game(CHAT)
+        assert game is not None
+        # Фазу NIGHT выставляет игровой цикл — дожидаемся.
+        await _wait_phase(game, sm.Phase.NIGHT, timeout=3.0)
+        assert game.phase is sm.Phase.NIGHT
+    finally:
+        await service.shutdown()
+
+
+async def test_begin_settles_prompt_when_start_cancelled_by_setup():
+    """Старт отменён пресетом — уведомление снимается текстом
+    «набор продолжается», а не висит с кнопками решения."""
+    service = make_service()
+    bot = FakeBot()
+    try:
+        await service.set_setup(bot, CHAT, 6)
+        await service.open_lobby(bot, CHAT, 3000, "Орг", None)
+        for uid in range(3001, 3005):          # 5 из 6 по пресету
+            await service.join(bot, CHAT, uid, f"I{uid}", None)
+        prompt_id = await service._say(bot, CHAT, "🙅 Набор не набрался…",
+                                       None)
+        service._lobby_prompt[CHAT] = prompt_id
+        reply = await service.start_now(bot, CHAT, 3000)
+        assert "ровно 6" in reply
+        assert CHAT not in service._lobby_prompt
+        edited = [t for c, _m, t in bot.edited if c == CHAT]
+        assert any("Набор продолжается" in t for t in edited)
+        game = service.get_game(CHAT)
+        assert game is not None and game.phase is sm.Phase.LOBBY
+    finally:
+        await service.stop(bot, CHAT)
+
+
+async def test_discuss_message_ticks_remaining_time():
+    """Окно обсуждения показывает живой остаток («осталось N сек»),
+    обновляется тиками и при нажатии кнопки готовности."""
+    service = make_service(discuss=0.35)
+    service._discuss_tick = 0.05
+    bot = FakeBot()
+    game = make_game(service, ROSTER)
+    sm.begin_day(game)
+    game.day_stage = "discuss"
+    task = asyncio.create_task(service._discuss_step(bot, game))
+    await asyncio.sleep(0.12)
+    # Кнопка готовности не теряет строку остатка.
+    alive = list(sm.alive_players(game))
+    await service.on_callback(bot, chat_id=CHAT, code="g", arg=0,
+                              user_id=alive[0].user_id)
+    edited = [t for c, _m, t in bot.edited
+              if "Обсуждение" in t and "осталось" in t]
+    assert len(edited) >= 2, edited             # тики были
+    # Закрытие по таймеру — без строки остатка.
+    await asyncio.wait_for(task, timeout=2.0)
+    closed = [t for _c, _m, t in bot.edited if "завершено" in t]
+    assert closed
+    assert CHAT not in service._discuss_deadline
