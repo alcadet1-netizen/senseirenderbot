@@ -1567,3 +1567,112 @@ async def test_discuss_message_ticks_remaining_time():
     closed = [t for _c, _m, t in bot.edited if "завершено" in t]
     assert closed
     assert CHAT not in service._discuss_deadline
+
+
+# --------------------------------------------------------------------------
+# Удобство: живые таймеры голосования/Монаха, персональный статус,
+# подсказка «минимум набран», счётчик для Ниндзы
+# --------------------------------------------------------------------------
+
+async def test_vote_ballot_ticks_remaining_time():
+    """Бюллетень показывает живой остаток: тики и каждый голос обновляют
+    «осталось N сек»; после закрытия строка исчезает."""
+    service = make_service(vote=0.35)
+    service._vote_tick = 0.05
+    bot = FakeBot()
+    game = make_game(service, ROSTER)
+    sm.begin_day(game)
+    game.day_stage = "vote"
+    task = asyncio.create_task(service._vote_step(bot, game))
+    await asyncio.sleep(0.12)
+    alive = list(sm.alive_players(game))
+    await service.on_callback(bot, chat_id=CHAT, code="v",
+                              arg=alive[1].seat, user_id=alive[0].user_id)
+    edited = [t for c, _m, t in bot.edited
+              if "Голосование" in t and "осталось" in t]
+    assert len(edited) >= 2, edited
+    await asyncio.wait_for(task, timeout=2.0)
+    closed = [t for _c, _m, t in bot.edited if "Итог голосования" in t]
+    assert closed
+    assert not any("осталось" in t for t in closed)
+    assert CHAT not in service._vote_deadline
+
+
+async def test_monk_prompt_ticks_remaining_and_closes():
+    """ЛС Монаха: живой остаток «осталось ≈N сек», после окна —
+    закрытие без кнопок."""
+    service = make_service(monk=0.35)
+    service._monk_tick = 0.05
+    bot = FakeBot()
+    game = make_game(service, ROSTER)
+    sm.begin_day(game)
+    game.day_stage = "monk"
+    await asyncio.wait_for(service._monk_step(bot, game), timeout=2.0)
+    dm_edits = [t for _u, _m, t in bot.edited
+                if "Осталось" in t and "защита" in t.lower()]
+    assert len(dm_edits) >= 2, dm_edits
+    closed = [t for _u, _m, t in bot.edited if "Окно Монаха закрыто" in t]
+    assert closed
+    assert CHAT not in service._monk_msg
+
+
+def test_status_for_user_shows_role_and_last_words_hint():
+    """Статус из ЛС: своя роль и персональная подсказка последнего слова."""
+    service = make_service()
+    game = make_game(service, ROSTER)
+    sm.begin_night(game)
+    player = game.players[0]
+    text = service.status_for_user(player.user_id)
+    assert "Ваша роль" in text and f"#{player.seat}" in text
+
+    # Мёртвый в окне последнего слова — actionable-подсказка с остатком.
+    player.alive = False
+    service._last_words[CHAT] = {
+        "allowed": {player.user_id}, "used": set(),
+        "deadline": time.monotonic() + 15.5,
+    }
+    text = service.status_for_user(player.user_id)
+    assert "последнее слово" in text and "15" in text
+    # Написал — подсказка исчезает.
+    service._last_words[CHAT]["used"].add(player.user_id)
+    text = service.status_for_user(player.user_id)
+    assert "Можно написать последнее слово" not in text
+    service._last_words.pop(CHAT, None)
+
+    # Набор: роль ещё не выдана — своя позиция за столом.
+    game.phase = sm.Phase.LOBBY
+    player.role = None
+    text = service.status_for_user(player.user_id)
+    assert "Вы за столом" in text
+
+
+async def test_lobby_text_min_hint_async():
+    service = make_service()
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Орг", None)
+        game = service.get_game(CHAT)
+        assert "Минимум набран" not in service._lobby_text(game)
+        for uid in range(3001, 3005):
+            await service.join(bot, CHAT, uid, f"I{uid}", None)
+        game = service.get_game(CHAT)
+        assert "Минимум набран" in service._lobby_text(game)
+    finally:
+        await service.stop(bot, CHAT)
+
+
+def test_ninja_prompt_shows_proposal_tally():
+    """Ниндза видит счётчик предложений (обещание роли): голоса Сёгуна
+    и ронинов в его ночной подсказке."""
+    service = make_service()
+    roles = [sm.Role.SHOGUN, sm.Role.RONIN, sm.Role.NINJA,
+             sm.Role.SENSEI, sm.Role.SAMURAI, sm.Role.BONSAI]
+    game = make_game(service, roles)
+    sm.begin_night(game)
+    ronin = next(p for p in game.players if p.role is sm.Role.RONIN)
+    target = next(p for p in game.players if p.role is sm.Role.SENSEI)
+    game.ronin_proposals[ronin.user_id] = target.seat
+    ninja = next(p for p in game.players if p.role is sm.Role.NINJA)
+    text, _kb = service._night_prompt(game, ninja)
+    assert "Счётчик предложений" in text
+    assert f"#{target.seat}" in text
