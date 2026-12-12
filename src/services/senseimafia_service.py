@@ -198,6 +198,10 @@ class SenseiMafiaService:
         self._lobby_msg: dict[int, int] = {}      # chat -> message_id набора
         # chat -> (старт окна epoch, длительность сек): /sm 10 и остаток
         self._lobby_window: dict[int, tuple[float, float]] = {}
+        self._lobby_prompt: dict[int, int] = {}   # chat -> «не набралось»
+        self._lobby_decision: dict[int, str] = {} # продлить/закрыть (x/z)
+        self._lobby_tick: float = 10.0            # период тика отсчёта
+        self._lobby_decide_seconds: float = 60.0  # окно решения организатора
         self._vote_msg: dict[int, int] = {}       # chat -> message_id голосования
         self._shogun_msg: dict[int, tuple[int, int]] = {}  # chat -> (uid, msg)
         # Ночные подсказки и советы мафии (чат -> uid -> message_id),
@@ -426,6 +430,8 @@ class SenseiMafiaService:
         self._games[chat_id] = game
         self._lobby_window[chat_id] = (time.time(), duration)
         self._lobby_warned.pop(chat_id, None)  # новый набор — заново
+        self._lobby_prompt.pop(chat_id, None)
+        self._lobby_decision.pop(chat_id, None)
         self._setup_warned.discard(chat_id)
         await self._save(game)
         text = self._lobby_text(game)
@@ -459,7 +465,14 @@ class SenseiMafiaService:
         win = self._lobby_window.get(game.chat_id)
         if win is not None:
             left = max(0.0, win[1] - (time.time() - win[0]))
-            window_line = f"Набор закроется через {_fmt_duration(left)}."
+            if left <= 0:
+                # Окно истекло: идёт решение организатора (кнопки x/z).
+                window_line = (
+                    "⏰ Время вышло — решение за организатором."
+                    if game.chat_id in self._lobby_prompt
+                    else "⏰ Время набора вышло.")
+            else:
+                window_line = f"Набор закроется через {_fmt_duration(left)}."
         else:
             window_line = (f"Окно набора — "
                            f"{_fmt_duration(self._tm(game).join)}.")
@@ -486,31 +499,149 @@ class SenseiMafiaService:
         ])
 
     async def _lobby_watch(self, bot: Bot, chat_id: int) -> None:
+        """Окно набора: живой отсчёт в сообщении и судьба недобора.
+
+        Тикает внутри СУЩЕСТВУЮЩЕЙ lobby-задачи (новых asyncio-задач нет):
+        каждые ``_lobby_tick`` секунд окно перерисовывается с остатком.
+        Окно истекло без минимума — организатор получает уведомление с
+        кнопками «Продлить/Закрыть»; без решения за ``_lobby_decide_seconds``
+        набор закрывается сам.
+        """
         try:
-            # Отсчёт — от старта этой задачи: пересоздание задачи
-            # (после отменённого старта, рестарта) даёт полное окно.
-            _started, duration = self._lobby_window.get(
-                chat_id, (time.time(), self.timings.join))
-            self._lobby_window[chat_id] = (time.time(), duration)
-            await asyncio.sleep(duration)
-            game = self._games.get(chat_id)
-            if game is None or game.phase is not sm.Phase.LOBBY:
-                return
-            if len(game.players) < sm.MIN_PLAYERS:
-                await self._close_lobby_msg(
-                    bot, chat_id,
-                    f"🙅 Набор закрыт: {len(game.players)} игрок(ов) — "
-                    f"нужно минимум {sm.MIN_PLAYERS}. Игра отменена.",
-                )
-                game.phase = sm.Phase.ENDED
-                await self._drop(chat_id, keep_game=True)
-                await self._delete_snapshot(chat_id)
-                return
-            await self._begin(bot, game)
+            while True:
+                # Отсчёт — от старта этой итерации: продление/рестарт
+                # даёт полное окно.
+                _started, duration = self._lobby_window.get(
+                    chat_id, (time.time(), self.timings.join))
+                self._lobby_window[chat_id] = (time.time(), duration)
+                # Живой отсчёт: правим окно, пока время не вышло.
+                while True:
+                    now = time.time()
+                    start, dur = self._lobby_window.get(
+                        chat_id, (now, duration))
+                    left = dur - (now - start)
+                    if left <= 0:
+                        break
+                    await asyncio.sleep(min(left, self._lobby_tick))
+                    game = self._games.get(chat_id)
+                    if game is None or game.phase is not sm.Phase.LOBBY:
+                        return
+                    await self._refresh_lobby(bot, game)
+                game = self._games.get(chat_id)
+                if game is None or game.phase is not sm.Phase.LOBBY:
+                    return
+                if len(game.players) >= sm.MIN_PLAYERS:
+                    await self._begin(bot, game)
+                    return
+                # Не набралось: уведомление организатору с кнопками.
+                if not await self._lobby_prompt_not_enough(bot, game):
+                    return
+                decision = await self._lobby_wait_decision(bot, game)
+                if decision == "started":
+                    # Минимум набрался, пока ждали решение.
+                    await self._begin(bot, game)
+                    return
+                if decision == "extend":
+                    continue  # свежее полное окно набора
+                return  # закрыто (кнопкой, таймаутом или извне)
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("senseimafia: lobby watch failed chat=%s", chat_id)
+
+    async def _lobby_prompt_not_enough(self, bot: Bot,
+                                       game: sm.Game) -> bool:
+        """«Набор не набрался» + кнопки решения. False — партия исчезла."""
+        chat_id = game.chat_id
+        if (self._games.get(chat_id) is not game
+                or game.phase is not sm.Phase.LOBBY):
+            return False
+        org = sm.player_by_user(game, game.started_by)
+        mention = org.mention() if org else "Организатор"
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(
+                text="⏱ Продлить набор",
+                callback_data=f"sm:{chat_id}:x:0"),
+            InlineKeyboardButton(
+                text="❌ Закрыть",
+                callback_data=f"sm:{chat_id}:z:0"),
+        ]])
+        msg_id = await self._say(
+            bot, chat_id,
+            f"🙅 <b>Набор не набрался:</b> "
+            f"{len(game.players)}/{sm.MIN_PLAYERS} игроков.\n"
+            f"{mention}, продлить окно или закрыть набор? "
+            f"Без ответа — закроется автоматически через "
+            f"{_fmt_duration(self._lobby_decide_seconds)}.",
+            kb)
+        if msg_id is None:
+            # Чат недоступен — кнопок не будет: просто ждём таймаут.
+            return True
+        self._lobby_prompt[chat_id] = msg_id
+        await self._refresh_lobby(bot, game)  # окно → «время вышло»
+        return True
+
+    async def _lobby_wait_decision(self, bot: Bot, game: sm.Game) -> str:
+        """Ждём реакцию организатора (или набор минимума). → статус."""
+        chat_id = game.chat_id
+
+        def early() -> bool:
+            current = self._games.get(chat_id)
+            if current is None or current.phase is not sm.Phase.LOBBY:
+                return True  # закрыли извне (stop/cancel)
+            if len(current.players) >= sm.MIN_PLAYERS:
+                return True  # набралось — стартуем
+            return chat_id in self._lobby_decision
+
+        await self._wait(chat_id, self._lobby_decide_seconds, early)
+
+        async def _close_prompt(text: str) -> None:
+            prompt_id = self._lobby_prompt.pop(chat_id, None)
+            if prompt_id:
+                await self._edit(bot, chat_id, prompt_id, text, None)
+
+        current = self._games.get(chat_id)
+        if current is None or current.phase is not sm.Phase.LOBBY:
+            self._lobby_prompt.pop(chat_id, None)
+            self._lobby_decision.pop(chat_id, None)
+            return "closed"
+        if len(current.players) >= sm.MIN_PLAYERS:
+            self._lobby_decision.pop(chat_id, None)
+            await _close_prompt("✅ Достаточно игроков — стартуем!")
+            return "started"
+        decision = self._lobby_decision.pop(chat_id, None)
+        if decision == "extend":
+            duration = self._lobby_window.get(
+                chat_id, (0.0, self.timings.join))[1]
+            await _close_prompt(
+                f"✅ Набор продлён: ещё {_fmt_duration(duration)}.")
+            return "extend"
+        if decision == "close":
+            await _close_prompt("❌ Набор закрыт организатором.")
+            await self._close_lobby_msg(bot, chat_id, "❌ Набор закрыт.")
+            current.phase = sm.Phase.ENDED
+            await self._drop(chat_id, keep_game=True)
+            await self._delete_snapshot(chat_id)
+            return "closed"
+        # Тишина — авто-закрытие (текст окна как в прежнем поведении).
+        await _close_prompt("⏰ Организатор не ответил — набор закрыт.")
+        await self._close_lobby_msg(
+            bot, chat_id,
+            f"🙅 Набор закрыт: {len(current.players)} игрок(ов) — "
+            f"нужно минимум {sm.MIN_PLAYERS}. Игра отменена.",
+        )
+        current.phase = sm.Phase.ENDED
+        await self._drop(chat_id, keep_game=True)
+        await self._delete_snapshot(chat_id)
+        return "closed"
+
+    async def _clear_lobby_prompt(self, bot: Bot, chat_id: int,
+                                  text: str) -> None:
+        """Снять сообщение-уведомление о недоборе (stop/cancel)."""
+        self._lobby_decision.pop(chat_id, None)
+        prompt_id = self._lobby_prompt.pop(chat_id, None)
+        if prompt_id:
+            await self._edit(bot, chat_id, prompt_id, text, None)
 
     async def join(self, bot: Bot, chat_id: int, user_id: int,
                    name: str, username: str | None) -> str:
@@ -550,6 +681,7 @@ class SenseiMafiaService:
             return msg
         await self._save(game)
         await self._refresh_lobby(bot, game)
+        self._signal(chat_id)  # разбудить решение о недоборе (если идёт)
         if len(game.players) >= sm.MAX_PLAYERS:
             lobby_task = self._lobby_tasks.pop(chat_id, None)
             if lobby_task:
@@ -565,6 +697,7 @@ class SenseiMafiaService:
         if ok:
             await self._save(game)
             await self._refresh_lobby(bot, game)
+            self._signal(game.chat_id)
         return msg
 
     async def _close_lobby_msg(self, bot: Bot, chat_id: int,
@@ -1605,10 +1738,14 @@ class SenseiMafiaService:
                 sm.Phase.ENDED: f"{sm.premium('🏁')} завершена",
             }[game.phase]
             if game.phase is sm.Phase.LOBBY:
-                win = self._lobby_window.get(chat_id)
-                if win is not None:
-                    left = max(0.0, win[1] - (time.time() - win[0]))
-                    phase_title += f" · осталось {_fmt_duration(left)}"
+                if chat_id in self._lobby_prompt:
+                    phase_title += " · ⏰ не набралось — решение организатора"
+                else:
+                    win = self._lobby_window.get(chat_id)
+                    if win is not None:
+                        left = max(0.0, win[1] - (time.time() - win[0]))
+                        phase_title += (
+                            f" · осталось {_fmt_duration(left)}")
                 if game.setup is not None:
                     phase_title += (
                         f" · ⚙️ стол на {game.setup}"
@@ -1753,6 +1890,8 @@ class SenseiMafiaService:
         # Сначала снимаем клавиатуру с окна набора (пока id ещё в памяти),
         # иначе после стопа кнопка «Вступить» останется и будет врать.
         await self._close_lobby_msg(bot, chat_id, "🛑 Набор отменён.")
+        await self._clear_lobby_prompt(bot, chat_id,
+                                       "🛑 Набор отменён.")
         await self._drop(chat_id, keep_game=False)
         await self._say(bot, chat_id, "🛑 Игра отменена организатором.")
         return "Игра остановлена."
@@ -2016,6 +2155,8 @@ class SenseiMafiaService:
         self._shogun_msg.pop(chat_id, None)
         self._veto_answer.pop(chat_id, None)
         self._lobby_warned.pop(chat_id, None)
+        self._lobby_prompt.pop(chat_id, None)
+        self._lobby_decision.pop(chat_id, None)
         self._night_msgs.pop(chat_id, None)
         self._advice_msg.pop(chat_id, None)
         self._night_started.pop(chat_id, None)
@@ -2056,6 +2197,21 @@ class SenseiMafiaService:
         if code == "l":
             # Кнопка «Покинуть набор» в сообщении набора.
             return await self.leave(bot, chat_id, user_id)
+
+        if code in ("x", "z"):
+            # Решение по недобору: продлить (x) / закрыть (z) набор.
+            if game.phase is not sm.Phase.LOBBY:
+                return "Набор уже закрыт."
+            if chat_id not in self._lobby_prompt:
+                return "Окно набора ещё открыто — решение не требуется."
+            if user_id != game.started_by:
+                return ("Продлить или закрыть набор "
+                        "может только организатор.")
+            self._lobby_decision[chat_id] = (
+                "extend" if code == "x" else "close")
+            self._signal(chat_id)
+            return ("Принято: набор будет продлён."
+                    if code == "x" else "Принято: набор закрывается.")
 
         if code in NIGHT_CODES:
             if NIGHT_CODES[code] is sm.NightKind.ORIGAMI:
@@ -2123,6 +2279,8 @@ class SenseiMafiaService:
                     "🚫 Партия отменена.", None)
             await self._close_lobby_msg(bot, chat_id,
                                         "🚫 Партия отменена.")
+            await self._clear_lobby_prompt(bot, chat_id,
+                                           "🚫 Партия отменена.")
             await self._drop(chat_id, keep_game=False)
             if not edited:
                 await self._say(bot, chat_id, "🚫 Партия отменена.")
