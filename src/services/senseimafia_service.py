@@ -96,7 +96,8 @@ def help_text() -> str:
     return (
         "🥷 <b>SENSEI MAFIA</b> — игра для чата\n\n"
         "Команды:\n"
-        "• /sm start — открыть набор игроков\n"
+        "• /sm start — открыть набор игроков (по умолчанию 90 сек)\n"
+        "• /sm start 10 (или /sm 10) — набор на 10 минут, от 1 до 60\n"
         "• /sm join — вступить в игру\n"
         "• /sm go — начать сразу (нужно от 5 игроков)\n"
         "• /sm roles — каталог всех 15 ролей\n"
@@ -152,6 +153,14 @@ def _seat_label(player: sm.Player) -> str:
     return f"#{player.seat} {_esc(player.label)}{dead}"
 
 
+def _fmt_duration(seconds: float) -> str:
+    """Человекочитаемая длительность: «45 сек», «10 мин»."""
+    secs = max(0, int(seconds))
+    if secs < 60:
+        return f"{secs} сек"
+    return f"{round(secs / 60)} мин"
+
+
 # Эмодзи причин смерти для дневного/ночного анонса.
 CAUSE_EMOJI = {
     "shogun": "🎴",
@@ -178,6 +187,8 @@ class SenseiMafiaService:
         self._lobby_tasks: dict[int, asyncio.Task] = {}
         self._wake: dict[int, asyncio.Event] = {}
         self._lobby_msg: dict[int, int] = {}      # chat -> message_id набора
+        # chat -> (старт окна epoch, длительность сек): /sm 10 и остаток
+        self._lobby_window: dict[int, tuple[float, float]] = {}
         self._vote_msg: dict[int, int] = {}       # chat -> message_id голосования
         self._shogun_msg: dict[int, tuple[int, int]] = {}  # chat -> (uid, msg)
         self._veto_answer: dict[int, bool] = {}   # chat -> ответ Даймё
@@ -252,6 +263,10 @@ class SenseiMafiaService:
             payload = sm.game_to_doc(game)
             payload.pop("_id", None)
             payload["updated_at"] = time.time()
+            if game.phase is sm.Phase.LOBBY:
+                win = self._lobby_window.get(game.chat_id)
+                if win is not None:
+                    payload["lobby_join"] = win[1]
             await self.games_col.update_one(
                 {"_id": game.chat_id}, {"$set": payload}, upsert=True)
         except Exception as exc:
@@ -312,17 +327,27 @@ class SenseiMafiaService:
 
     async def open_lobby(self, bot: Bot, chat_id: int, starter: int,
                          name: str = "организатор",
-                         username: str | None = None) -> str:
+                         username: str | None = None,
+                         join_seconds: float | None = None) -> str:
         existing = self._games.get(chat_id)
         if existing is not None and existing.phase is not sm.Phase.ENDED:
             if existing.phase is sm.Phase.LOBBY:
-                return "Набор уже открыт — /sm join, чтобы вступить."
+                win = self._lobby_window.get(chat_id)
+                if win is not None:
+                    left = max(0.0, win[1] - (time.time() - win[0]))
+                    return (f"Набор уже открыт — осталось "
+                            f"{_fmt_duration(left)}. /sm join, чтобы "
+                            f"вступить (второй набор не откроется).")
+                return ("Набор уже открыт — /sm join, чтобы вступить "
+                        "(второй набор не откроется).")
             return "Игра уже идёт. Дождитесь её окончания или /sm stop."
+        duration = float(join_seconds) if join_seconds else self.timings.join
         game = sm.create_game(chat_id, starter)
         ok, msg = sm.add_player(game, starter, name, username)
         if not ok:
             return msg
         self._games[chat_id] = game
+        self._lobby_window[chat_id] = (time.time(), duration)
         self._lobby_warned.pop(chat_id, None)  # новый набор — заново
         await self._save(game)
         text = self._lobby_text(game)
@@ -335,8 +360,8 @@ class SenseiMafiaService:
         return (
             f"🥷 Набор на «Синкей-мафия» открыт! "
             f"Игроков: {len(game.players)}/{sm.MAX_PLAYERS}.\n"
-            f"Нужно от {sm.MIN_PLAYERS} игроков. Через {int(self.timings.join)} сек "
-            f"набор закроется сам (/sm go — начать сразу)."
+            f"Нужно от {sm.MIN_PLAYERS} игроков. Закроется через "
+            f"{_fmt_duration(duration)} (/sm go — начать сразу)."
         )
 
     def _lobby_text(self, game: sm.Game) -> str:
@@ -346,6 +371,12 @@ class SenseiMafiaService:
                             for p in game.players) or "  —"
         org = sm.player_by_user(game, game.started_by)
         org_line = f"Организатор: {_seat_label(org)}\n" if org else ""
+        win = self._lobby_window.get(game.chat_id)
+        if win is not None:
+            left = max(0.0, win[1] - (time.time() - win[0]))
+            window_line = f"Набор закроется через {_fmt_duration(left)}."
+        else:
+            window_line = f"Окно набора — {_fmt_duration(self.timings.join)}."
         return (
             "🥷 <b>Набор на SENSEI MAFIA</b>\n"
             f"<code>{bar}</code>\n"
@@ -353,8 +384,8 @@ class SenseiMafiaService:
             f"(минимум {sm.MIN_PLAYERS})\n"
             f"{org_line}\n"
             f"У стола:\n{players}\n\n"
-            f"Роли придут в ЛС после старта, окно набора — "
-            f"{int(self.timings.join)} сек. Кнопка ниже или /sm join."
+            f"Роли придут в ЛС после старта. {window_line} "
+            "Кнопка ниже или /sm join."
         )
 
     def _join_kb(self, chat_id: int) -> InlineKeyboardMarkup:
@@ -367,7 +398,12 @@ class SenseiMafiaService:
 
     async def _lobby_watch(self, bot: Bot, chat_id: int) -> None:
         try:
-            await asyncio.sleep(self.timings.join)
+            # Отсчёт — от старта этой задачи: пересоздание задачи
+            # (после отменённого старта, рестарта) даёт полное окно.
+            _started, duration = self._lobby_window.get(
+                chat_id, (time.time(), self.timings.join))
+            self._lobby_window[chat_id] = (time.time(), duration)
+            await asyncio.sleep(duration)
             game = self._games.get(chat_id)
             if game is None or game.phase is not sm.Phase.LOBBY:
                 return
@@ -1167,9 +1203,13 @@ class SenseiMafiaService:
                 sm.Phase.DAY: f"{sm.premium('☀️')} день {game.cycle}",
                 sm.Phase.ENDED: f"{sm.premium('🏁')} завершена",
             }[game.phase]
-        players = ", ".join(
-            _seat_label(p) if p.alive else f"{_seat_label(p)} 💀"
-            for p in game.players) or "—"
+            if game.phase is sm.Phase.LOBBY:
+                win = self._lobby_window.get(chat_id)
+                if win is not None:
+                    left = max(0.0, win[1] - (time.time() - win[0]))
+                    phase_title += f" · осталось {_fmt_duration(left)}"
+        players = ", ".join(_seat_label(p)
+                            for p in game.players) or "—"
         alive = len(sm.alive_players(game))
         # Наблюдательская сводка — только из памяти, без запросов:
         # погибшие видят прогресс, но не роли живых.
@@ -1334,7 +1374,11 @@ class SenseiMafiaService:
                     await self._delete_snapshot(chat_id)
                     continue
                 if game.phase is sm.Phase.LOBBY:
-                    ok = await self._resume_lobby(bot, game)
+                    raw_join = doc.get("lobby_join")
+                    join = (float(raw_join)
+                            if isinstance(raw_join, (int, float))
+                            and raw_join > 0 else None)
+                    ok = await self._resume_lobby(bot, game, join)
                 else:
                     ok = await self._resume_active(bot, game)
                 if ok:
@@ -1348,8 +1392,12 @@ class SenseiMafiaService:
             logger.warning("senseimafia: restore failed: %s", exc)
         return restored
 
-    async def _resume_lobby(self, bot: Bot, game: sm.Game) -> bool:
-        """Набор пережил рестарт: полное окно набора заново."""
+    async def _resume_lobby(self, bot: Bot, game: sm.Game,
+                            join_seconds: float | None = None) -> bool:
+        """Набор пережил рестарт: полное окно набора заново
+        (со своей длительностью, если сбор открывали как /sm 10)."""
+        duration = join_seconds or self.timings.join
+        self._lobby_window[game.chat_id] = (time.time(), duration)
         message_id = await self._say(
             bot, game.chat_id,
             "🔄 <b>Набор восстановлен после перезапуска сервера.</b>\n"
@@ -1401,6 +1449,7 @@ class SenseiMafiaService:
                 task.cancel()
         self._wake.pop(chat_id, None)
         self._lobby_msg.pop(chat_id, None)
+        self._lobby_window.pop(chat_id, None)
         self._vote_msg.pop(chat_id, None)
         self._shogun_msg.pop(chat_id, None)
         self._veto_answer.pop(chat_id, None)

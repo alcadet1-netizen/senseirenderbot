@@ -704,3 +704,30 @@ async def test_my_stats_text_personal_record():
     assert "недоступна" in await service.my_stats_text(7)
     service.db = None
     assert "недоступна" in await service.my_stats_text(7)
+
+
+async def test_lobby_join_duration_survives_snapshot():
+    """Кастомное окно (/sm 10) пишется в снимок и переживает рестарт."""
+    service = make_service()
+    col = FakeGamesCol()
+    service.games_col = col
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None,
+                                 join_seconds=600.0)
+        assert col.docs[CHAT]["lobby_join"] == 600.0
+    finally:
+        await service.shutdown()
+
+    # «Рестарт»: новый сервис поднимает набор из снимка со своим окном.
+    restored_service = make_service()
+    restored_service.games_col = col
+    restored_bot = FakeBot()
+    try:
+        assert await restored_service.restore(restored_bot) == 1
+        _started, duration = restored_service._lobby_window[CHAT]
+        assert duration == 600.0
+        assert any("10 мин" in t for _, t in restored_bot.sent)
+        assert not restored_service._lobby_tasks[CHAT].done()
+    finally:
+        await restored_service.shutdown()

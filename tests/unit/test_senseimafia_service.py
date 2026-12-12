@@ -783,3 +783,88 @@ def test_status_text_vote_progress_and_leader():
     text = service.status_text(CHAT)
     assert "Проголосовали: <b>1/6</b>" in text
     assert "Лидирует" in text
+
+
+# --------------------------------------------------------------------------
+# Длительность набора (/sm 10) и запрет второго сбора
+# --------------------------------------------------------------------------
+
+async def test_open_lobby_custom_duration_and_single_window():
+    """join_seconds=600 → окно на 10 минут; второй сбор не открывается
+    и не двигает сроки первого."""
+    service = make_service()
+    bot = FakeBot()
+    try:
+        reply = await service.open_lobby(bot, CHAT, 3000, "Орг", None,
+                                         join_seconds=600.0)
+        assert "10 мин" in reply
+        _started, duration = service._lobby_window[CHAT]
+        assert duration == 600.0
+        texts = [t for c, t in bot.sent if c == CHAT]
+        assert any("10 мин" in t for t in texts)   # окно набора
+
+        sent_before = len(bot.sent)
+        reply2 = await service.open_lobby(bot, CHAT, 3001, "Другой", None,
+                                          join_seconds=120.0)
+        assert "Набор уже открыт" in reply2
+        assert "второй набор не откроется" in reply2
+        assert len(bot.sent) == sent_before        # без нового сообщения
+        assert len(service._lobby_tasks) == 1      # и без второй задачи
+        assert service._lobby_window[CHAT][1] == 600.0  # срок не сдвинулся
+        assert "осталось" in reply2
+    finally:
+        await service.shutdown()
+
+
+async def test_lobby_watch_respects_custom_duration():
+    """Автозакрытие идёт по окну сбора, а не по Timings.join (в тестах
+    он3600 — при ошибке тест просто не дождётся закрытия)."""
+    service = make_service()
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Орг", None,
+                                 join_seconds=0.3)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            game = service.get_game(CHAT)
+            if game is None or game.phase is sm.Phase.ENDED:
+                break
+            await asyncio.sleep(0.05)
+        game = service.get_game(CHAT)
+        assert game is not None and game.phase is sm.Phase.ENDED
+        # Закрытие — правка окна набора, а не новое сообщение.
+        texts = [t for c, _m, t in bot.edited if c == CHAT]
+        assert any("Набор закрыт" in t for t in texts)
+    finally:
+        await service.shutdown()
+
+
+async def test_status_text_lobby_shows_remaining():
+    service = make_service()
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Орг", None,
+                                 join_seconds=600.0)
+        text = service.status_text(CHAT)
+        assert "набор игроков" in text
+        assert "осталось 10 мин" in text
+    finally:
+        await service.shutdown()
+
+
+def test_resolve_sm_args_custom_minutes():
+    """Парсинг /sm: цифра — набор на N минут; кривые значения — ошибка."""
+    from src.bot.handlers.senseimafia import resolve_sm_args
+
+    assert resolve_sm_args(["10"]) == ("start", 10, None)
+    assert resolve_sm_args(["start", "5"]) == ("start", 5, None)
+    assert resolve_sm_args(["старт", "30"]) == ("start", 30, None)
+    assert resolve_sm_args(["join"]) == ("join", None, None)
+    assert resolve_sm_args(["start"]) == ("start", None, None)
+    assert resolve_sm_args([]) == ("", None, None)
+
+    for bad in (["0"], ["61"], ["start", "0"], ["start", "999"]):
+        action, minutes, error = resolve_sm_args(bad)
+        assert (action, minutes) == ("", None) and error
+    action, minutes, error = resolve_sm_args(["start", "abc"])
+    assert (action, minutes) == ("", None) and "минут" in error

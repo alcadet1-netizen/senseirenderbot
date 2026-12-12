@@ -36,6 +36,31 @@ ALIASES = {
 }
 
 
+def resolve_sm_args(args: list[str]) -> tuple[str, int | None, str | None]:
+    """Разобрать аргументы /sm → (действие, минуты набора, текст ошибки).
+
+    /sm 10 и /sm start 10 — набор на 10 минут (1–60); без числа —
+    стандартное окно из Timings.join.
+    """
+    raw = args[0].lower() if args else ""
+    action = ALIASES.get(raw, "")
+    minutes: int | None = None
+    if raw and not action and raw.isdigit():
+        action, minutes = "start", int(raw)
+    elif action == "start" and len(args) > 1:
+        if args[1].isdigit():
+            minutes = int(args[1])
+        else:
+            return "", None, (
+                "Длительность набора — целое число минут от 1 до 60.\n"
+                "Например: /sm start 10 или /sm 10.")
+    if minutes is not None and not 1 <= minutes <= 60:
+        return "", None, (
+            "Длительность набора — от 1 до 60 минут.\n"
+            "Например: /sm 10 — набор на 10 минут.")
+    return action, minutes, None
+
+
 class OrigamiDraftFilter(BaseFilter):
     """Личное сообщение, пока Оригами ждёт текст анонимного письма.
 
@@ -68,10 +93,14 @@ async def cmd_sm(message: Message, command: CommandObject,
     service = container.senseimafia_service
     args = (command.args or "").strip().split()
     raw = args[0].lower() if args else ""
-    action = ALIASES.get(raw, "")
+    action, minutes, parse_error = resolve_sm_args(args)
     in_group = message.chat.type in ("group", "supergroup")
     user = message.from_user
     if user is None:
+        return
+
+    if parse_error:
+        await message.answer(parse_error)
         return
 
     if raw and not action:
@@ -134,7 +163,8 @@ async def cmd_sm(message: Message, command: CommandObject,
 
     if action == "start":
         reply = await service.open_lobby(
-            bot, chat_id, user.id, user.full_name, user.username)
+            bot, chat_id, user.id, user.full_name, user.username,
+            join_seconds=(minutes * 60.0) if minutes else None)
     elif action == "join":
         reply = await service.join(
             bot, chat_id, user.id, user.full_name, user.username)
