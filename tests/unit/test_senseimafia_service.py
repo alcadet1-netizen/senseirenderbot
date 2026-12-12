@@ -40,6 +40,7 @@ class FakeBot:
     def __init__(self, fail_users=()):
         self.fail_users = set(fail_users)
         self.sent: list[tuple[int, str]] = []
+        self.sent_markup: list = []     # reply_markup каждого отправленного
         self.edited: list[tuple[int, int, str]] = []
         self.edited_markup: list = []   # reply_markup каждой правки
         self._seq = 0
@@ -49,6 +50,7 @@ class FakeBot:
             raise RuntimeError("chat not found")
         self._seq += 1
         self.sent.append((chat_id, text))
+        self.sent_markup.append(kwargs.get("reply_markup"))
         return FakeMessage(self._seq)
 
     async def send_chat_action(self, chat_id, action, **kwargs):
@@ -1676,3 +1678,59 @@ def test_ninja_prompt_shows_proposal_tally():
     text, _kb = service._night_prompt(game, ninja)
     assert "Счётчик предложений" in text
     assert f"#{target.seat}" in text
+
+
+# --------------------------------------------------------------------------
+# Доделка интерфейса: кнопка «Новая партия» на финале, AFK в итогах
+# --------------------------------------------------------------------------
+
+async def test_finish_has_new_game_button_and_afk_line():
+    """Финальное сообщение: строка AFK за партию и кнопка новой партии."""
+    service = make_service()
+    bot = FakeBot()
+    game = make_game(service, ROSTER)
+    afk_player = game.players[5]
+    game.afk.add(afk_player.user_id)
+    town = [p.user_id for p in game.players
+            if p.role not in sm.MAFIA_ROLES]
+    game.winner = sm.WinnerInfo(alignment="town", winners=town,
+                                town_won=True)
+    await service._finish(bot, game)
+    texts = [t for c, t in bot.sent if c == CHAT]
+    finish = next(t for t in texts if "Победители" in t)
+    assert "AFK за партию" in finish
+    assert f"#{afk_player.seat}" in finish
+    # Кнопка новой партии прикреплена к финальному сообщению.
+    idx = next(i for i, (c, t) in enumerate(bot.sent)
+               if c == CHAT and "Победители" in t)
+    kb = bot.sent_markup[idx]
+    assert kb is not None
+    data = kb.inline_keyboard[0][0].callback_data
+    assert data.endswith(":e:0")
+    # Снимок удалён, игра завершена.
+    assert game.phase is sm.Phase.ENDED
+
+
+async def test_restart_lobby_guards_and_opens():
+    """Кнопка новой партии: активную партию не трогает, завершённую
+    заменяет свежим набором."""
+    service = make_service()
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Орг", None)
+        # Идёт набор — рестарт запрещён.
+        reply = await service.restart_lobby(bot, CHAT, 3001,
+                                            "Новый", "new_org")
+        assert "ещё идёт" in reply
+        # Партия завершена — свежий набор с новым организатором.
+        game = service.get_game(CHAT)
+        game.phase = sm.Phase.ENDED
+        reply = await service.restart_lobby(bot, CHAT, 3001,
+                                            "Новый", "new_org")
+        assert "Набор на" in reply and "открыт" in reply
+        game2 = service.get_game(CHAT)
+        assert game2 is not game
+        assert game2.phase is sm.Phase.LOBBY
+        assert game2.started_by == 3001
+    finally:
+        await service.stop(bot, CHAT)
