@@ -68,7 +68,10 @@ def make_service(**timing) -> SenseiMafiaService:
             # грейс-паузы в тестах выключены: раннее закрытие мгновенно
             "night_grace": 0.0, "vote_grace": 0.0}
     base.update(timing)
-    return SenseiMafiaService(timings=Timings(**base))
+    service = SenseiMafiaService(timings=Timings(**base))
+    # Решение по недобору в тестах — короткое (60с в проде).
+    service._lobby_decide_seconds = 0.1
+    return service
 
 
 def make_game(service: SenseiMafiaService, roles: list[sm.Role]) -> sm.Game:
@@ -1318,3 +1321,168 @@ def test_status_lobby_shows_setup_and_quick():
     text = service.status_text(CHAT)
     assert "стол на 6" in text and "мафия 2" in text
     assert "быстрый" in text
+
+
+# --------------------------------------------------------------------------
+# Улучшения набора: живой отсчёт и решение по недобору
+# --------------------------------------------------------------------------
+
+async def test_lobby_countdown_ticks_live_in_window():
+    """Окно набора перерисовывается с убывающим остатком (тик каждые
+    _lobby_tick), а не висит с текстом момента открытия."""
+    service = make_service(join=0.35)
+    service._lobby_tick = 0.05
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            game = service.get_game(CHAT)
+            if game is None or game.phase is sm.Phase.ENDED:
+                break
+            await asyncio.sleep(0.05)
+        game = service.get_game(CHAT)
+        assert game is not None and game.phase is sm.Phase.ENDED
+        countdowns = [t for c, _m, t in bot.edited
+                      if c == CHAT and "Набор закроется через" in t]
+        assert len(countdowns) >= 2, countdowns   # тики были
+        # Недобор: уведомление с кнопками и итоговое закрытие.
+        assert any("Набор не набрался" in t
+                   for c, t in bot.sent if c == CHAT)
+        assert any("Набор закрыт" in t for c, _m, t in bot.edited
+                   if c == CHAT)
+    finally:
+        await service.shutdown()
+
+
+async def test_lobby_not_enough_organizer_can_extend():
+    """Не набралось — организатор продлевает: окно открывается заново,
+    уведомление снимается, не-организатор не может продлить."""
+    service = make_service(join=0.1)
+    service._lobby_tick = 0.05
+    service._lobby_decide_seconds = 30.0   # ждём решения вручную
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None)
+        # Ждём появления уведомления о недоборе.
+        prompt_id = None
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and prompt_id is None:
+            prompt_id = service._lobby_prompt.get(CHAT)
+            if prompt_id is None:
+                await asyncio.sleep(0.02)
+        assert prompt_id is not None, "уведомление о недоборе не пришло"
+        texts = [t for c, t in bot.sent if c == CHAT]
+        assert any("Набор не набрался" in t for t in texts)
+
+        # Чужой игрок — отказ.
+        toast = await service.on_callback(bot, chat_id=CHAT, code="x",
+                                          arg=0, user_id=3001)
+        assert "организатор" in (toast or "")
+        assert CHAT not in service._lobby_decision
+
+        # Организатор продлевает.
+        toast = await service.on_callback(bot, chat_id=CHAT, code="x",
+                                          arg=0, user_id=3000)
+        assert "продлён" in (toast or "")
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if not service._lobby_decision:
+                break
+            await asyncio.sleep(0.02)
+        assert not service._lobby_decision          # решение потреблено
+        assert service._lobby_prompt.get(CHAT) is None
+        # Уведомление снято, окно снова тикает.
+        edited = [t for c, _m, t in bot.edited if c == CHAT]
+        assert any("Набор продлён" in t for t in edited)
+        game = service.get_game(CHAT)
+        assert game is not None and game.phase is sm.Phase.LOBBY
+        start, dur = service._lobby_window[CHAT]
+        assert dur >= 0.1 and time.time() - start < 5
+    finally:
+        await service.stop(bot, CHAT)
+
+
+async def test_lobby_not_enough_organizer_can_close():
+    service = make_service(join=0.1)
+    service._lobby_tick = 0.05
+    service._lobby_decide_seconds = 30.0
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None)
+        prompt_id = None
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and prompt_id is None:
+            prompt_id = service._lobby_prompt.get(CHAT)
+            if prompt_id is None:
+                await asyncio.sleep(0.02)
+        assert prompt_id is not None
+        toast = await service.on_callback(bot, chat_id=CHAT, code="z",
+                                          arg=0, user_id=3000)
+        assert "закрывается" in (toast or "")
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            game = service.get_game(CHAT)
+            if game is None or game.phase is sm.Phase.ENDED:
+                break
+            await asyncio.sleep(0.02)
+        game = service.get_game(CHAT)
+        assert game is not None and game.phase is sm.Phase.ENDED
+        edited = [t for c, _m, t in bot.edited if c == CHAT]
+        assert any("закрыт организатором" in t for t in edited)
+        assert any("Набор закрыт" in t for t in edited)
+        assert CHAT not in service._lobby_prompt
+    finally:
+        await service.shutdown()
+
+
+async def test_lobby_join_during_decision_starts_game():
+    """Пока организатор думает, игроки могут добраться до минимума —
+    партия стартует без его участия."""
+    service = make_service(join=0.1)
+    service._lobby_tick = 0.05
+    service._lobby_decide_seconds = 30.0
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if service._lobby_prompt.get(CHAT) is not None:
+                break
+            await asyncio.sleep(0.02)
+        assert service._lobby_prompt.get(CHAT) is not None
+        for uid in range(3001, 3005):        # 1 + 4 = минимум (5)
+            await service.join(bot, CHAT, uid, f"I{uid}", None)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            game = service.get_game(CHAT)
+            if game is not None and game.phase is sm.Phase.NIGHT:
+                break
+            await asyncio.sleep(0.02)
+        game = service.get_game(CHAT)
+        assert game is not None and game.phase is sm.Phase.NIGHT
+        assert len(game.players) == 5
+        assert service._lobby_prompt.get(CHAT) is None
+        edited = [t for c, _m, t in bot.edited if c == CHAT]
+        assert any("Достаточно игроков" in t for t in edited)
+    finally:
+        await service.shutdown()
+
+
+async def test_lobby_status_shows_decision_state():
+    service = make_service(join=0.1)
+    service._lobby_decide_seconds = 30.0
+    bot = FakeBot()
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Стартер", None)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            if service._lobby_prompt.get(CHAT) is not None:
+                break
+            await asyncio.sleep(0.02)
+        assert service._lobby_prompt.get(CHAT) is not None
+        text = service.status_text(CHAT)
+        assert "не набралось — решение организатора" in text
+        assert "осталось" not in text.split("Фаза:")[1].split("\n")[0]
+    finally:
+        await service.stop(bot, CHAT)
