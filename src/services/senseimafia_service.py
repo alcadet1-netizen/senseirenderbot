@@ -202,6 +202,8 @@ class SenseiMafiaService:
         self._lobby_decision: dict[int, str] = {} # продлить/закрыть (x/z)
         self._lobby_tick: float = 10.0            # период тика отсчёта
         self._lobby_decide_seconds: float = 60.0  # окно решения организатора
+        self._discuss_deadline: dict[int, float] = {}  # chat -> дедлайн
+        self._discuss_tick: float = 10.0               # тик остатка
         self._vote_msg: dict[int, int] = {}       # chat -> message_id голосования
         self._shogun_msg: dict[int, tuple[int, int]] = {}  # chat -> (uid, msg)
         # Ночные подсказки и советы мафии (чат -> uid -> message_id),
@@ -758,6 +760,10 @@ class SenseiMafiaService:
                 )
             self._lobby_tasks[chat_id] = asyncio.create_task(
                 self._lobby_watch(bot, chat_id))
+            await self._clear_lobby_prompt(
+                bot, chat_id,
+                f"↻ Набор продолжается — нужно ровно "
+                f"{game.setup} игроков.")
             await self._refresh_lobby(bot, game)
             return (f"Нужно ровно {game.setup} игроков под настройку "
                     "(/sm setup off — снять).")
@@ -804,6 +810,8 @@ class SenseiMafiaService:
             # Вызывающие уже отменили старое окно набора — следим заново.
             self._lobby_tasks[chat_id] = asyncio.create_task(
                 self._lobby_watch(bot, chat_id))
+            await self._clear_lobby_prompt(
+                bot, chat_id, "↻ Набор продолжается — старт отменён.")
             await self._refresh_lobby(bot, game)
             return (f"Старт отменён: нужно минимум {sm.MIN_PLAYERS} "
                     "игроков с открытыми ЛС.")
@@ -811,6 +819,8 @@ class SenseiMafiaService:
         # 3. Окно закрыто, роли разданы.
         await self._close_lobby_msg(bot, chat_id,
                                     "🥷 Набор закрыт. Роли разданы!")
+        await self._clear_lobby_prompt(
+            bot, chat_id, "✅ Набор набран — игра начинается!")
         sm.start_game(game, rng=self._rng)
         await self._save(game)
 
@@ -1298,8 +1308,15 @@ class SenseiMafiaService:
         if closed:
             return (f"🗣 Обсуждение завершено (готовы: {ready}/{len(alive)}). "
                     "Переходим к голосованию.")
+        # Живой остаток: дедлайн ставит _discuss_step, тики его показывают.
+        deadline = self._discuss_deadline.get(game.chat_id)
+        if deadline is not None:
+            left = max(0.0, deadline - time.monotonic())
+            time_part = f"осталось {int(left)} сек"
+        else:
+            time_part = f"{int(tm.discuss)} сек"
         return (
-            f"🗣 <b>Обсуждение</b> ({int(tm.discuss)} сек) · "
+            f"🗣 <b>Обсуждение</b> ({time_part}) · "
             f"готовы: <b>{ready}/{len(alive)}</b>\n"
             "Обсуждайте в чате. Когда все готовы — перейдём к голосованию "
             "досрочно."
@@ -1314,6 +1331,7 @@ class SenseiMafiaService:
     async def _discuss_step(self, bot: Bot, game: sm.Game) -> None:
         chat_id = game.chat_id
         tm = self._tm(game)
+        self._discuss_deadline[chat_id] = time.monotonic() + tm.discuss
         msg_id = await self._say(bot, chat_id, self._discuss_text(game),
                                  self._discuss_kb(game))
         if msg_id:
@@ -1323,7 +1341,15 @@ class SenseiMafiaService:
             return all(p.user_id in game.discuss_ready
                        for p in sm.alive_players(game))
 
-        await self._wait(chat_id, tm.discuss, all_ready)
+        try:
+            # Тики обновляют остаток в окне (и кнопка «готовы» зовёт
+            # _refresh_discuss — текст один и тот же, дедлайн общий).
+            await self._wait(chat_id, tm.discuss, all_ready,
+                             on_tick=lambda _left: self._refresh_discuss(
+                                 bot, game),
+                             tick=self._discuss_tick)
+        finally:
+            self._discuss_deadline.pop(chat_id, None)
         msg_id = self._discuss_msg.pop(chat_id, None)
         if msg_id:
             await self._edit(bot, chat_id, msg_id,
@@ -2161,6 +2187,7 @@ class SenseiMafiaService:
         self._advice_msg.pop(chat_id, None)
         self._night_started.pop(chat_id, None)
         self._discuss_msg.pop(chat_id, None)
+        self._discuss_deadline.pop(chat_id, None)
         self._last_words.pop(chat_id, None)
         self._setup_warned.discard(chat_id)
         self._drafts = {uid: d for uid, d in self._drafts.items()
