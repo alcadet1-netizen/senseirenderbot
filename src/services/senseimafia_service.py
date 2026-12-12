@@ -108,7 +108,7 @@ def help_text() -> str:
         "• /sm cancel — отменить партию (с подтверждением)\n"
         "• /sm roles — каталог всех 15 ролей\n"
         "• /sm rules — правила, фазы и условия победы\n"
-        "• /sm status — текущая игра (можно из ЛС бота)\n"
+        "• /sm status — текущая игра; из ЛС — ещё и ваша роль\n"
         "• /sm me — повторно прислать свою роль в ЛС\n"
         "• /sm stats — ваша статистика: победы, любимая роль\n"
         "• /sm stop — отменить игру (организатор или админ)\n"
@@ -125,7 +125,7 @@ def rules_text() -> str:
         "<b>Фазы.</b> После раздачи ролей наступает " +
         sm.premium("🌙") + " ночь: каждый с "
         "способностью получает ЛС с кнопками. Затем " + sm.premium("☀️") +
-        " день: обсуждение, "
+        " день: обсуждение (закрывается досрочно, когда все готовы), "
         "защита Монаха и открытое голосование; после казни и утром — "
         "последнее слово. Победа определяется после "
         "каждой фазы.\n\n"
@@ -407,6 +407,14 @@ class SenseiMafiaService:
     # ------------------------------------------------------------------
     # Набор (lobby)
     # ------------------------------------------------------------------
+
+    async def restart_lobby(self, bot: Bot, chat_id: int, starter: int,
+                            name: str, username: str | None) -> str:
+        """Новая партия по кнопке с финального сообщения."""
+        game = self._games.get(chat_id)
+        if game is not None and game.phase is not sm.Phase.ENDED:
+            return "Партия ещё идёт — дождитесь окончания или /sm stop."
+        return await self.open_lobby(bot, chat_id, starter, name, username)
 
     async def open_lobby(self, bot: Bot, chat_id: int, starter: int,
                          name: str = "организатор",
@@ -1756,11 +1764,26 @@ class SenseiMafiaService:
             emoji = sm.ROLE_SPECS[role].emoji if role else ""
             parts.append(f"{_seat_label(p)} {emoji}".strip())
         names = ", ".join(parts) or "—"
+        # Прозрачность: кого отмечали AFK за партию (кроме AFK-остановки —
+        # там это и есть причина финиша, она уже в заголовке).
+        afk_line = ""
+        if game.afk and not winner.note:
+            seats = [f"#{p.seat}" for p in game.players
+                     if p.user_id in game.afk]
+            if seats:
+                afk_line = f"\n😴 AFK за партию: {', '.join(seats)}"
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(
+                text="🔁 Новая партия",
+                callback_data=f"sm:{game.chat_id}:e:0")]])
         await self._say(
             bot, game.chat_id,
             f"{head}\n\nПобедители: {names}\n\n"
-            f"<b>📜 Роспись ролей:</b>\n{sm.roster_text(game)}\n\n"
-            f"📊 Свои результаты: /sm top",
+            f"<b>📜 Роспись ролей:</b>\n{sm.roster_text(game)}"
+            f"{afk_line}\n\n"
+            f"📊 Свои результаты: /sm top — либо кнопка "
+            f"«🔁 Новая партия» ниже.",
+            kb,
         )
         if not winner.note:
             # AFK-остановка — партия не сыграна: статистику не пишем.

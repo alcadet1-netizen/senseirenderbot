@@ -299,6 +299,16 @@ async def sm_callback(cb: CallbackQuery, container: Container,
         await cb.answer()
         return
 
+    if code == "e":
+        # Кнопка «🔁 Новая партия» на финальном сообщении.
+        if cb.message is None or cb.message.chat.id != chat_id:
+            await cb.answer("Игра уже не идёт.", show_alert=True)
+            return
+        reply = await service.restart_lobby(
+            bot, chat_id, user.id, user.full_name, user.username)
+        await cb.answer(reply[:190], show_alert=True)
+        return
+
     if code == "j":
         # Кнопка «вступить» — только в сообщении набора.
         if cb.message is None or cb.message.chat.id != chat_id:
