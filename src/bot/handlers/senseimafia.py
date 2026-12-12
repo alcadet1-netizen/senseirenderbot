@@ -58,17 +58,18 @@ def resolve_sm_args(args: list[str]
     quick = False
     if raw and not action and raw.isdigit():
         action, minutes = "start", int(raw)
-    elif action == "start" and len(args) > 1:
-        token = args[1].lower()
-        if token in QUICK_TOKENS:
-            quick = True
-        elif args[1].isdigit():
-            minutes = int(args[1])
-        else:
-            return "", None, (
-                "Длительность набора — целое число минут от 1 до 60 "
-                "или quick.\nНапример: /sm start 10, /sm start quick "
-                "или /sm 10."), False
+    if action == "start" and len(args) > 1:
+        # Все хвостовые токены: /sm start 10 quick, /sm 10 quick, …
+        for token in (t.lower() for t in args[1:]):
+            if token in QUICK_TOKENS:
+                quick = True
+            elif token.isdigit():
+                minutes = int(token)
+            else:
+                return "", None, (
+                    "Длительность набора — целое число минут от 1 до 60 "
+                    "или quick.\nНапример: /sm start 10, /sm start quick "
+                    "или /sm 10."), False
     if minutes is not None and not 1 <= minutes <= 60:
         return "", None, (
             "Длительность набора — от 1 до 60 минут.\n"

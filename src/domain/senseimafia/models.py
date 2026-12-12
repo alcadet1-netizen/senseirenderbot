@@ -152,6 +152,8 @@ class WinnerInfo:
     town_won: bool = False
     mafia_won: bool = False
     draw: bool = False
+    note: str = ""               # причина остановки (AFK): без неё —
+                                 # обычная ничья «за столом никого нет»
 
 
 @dataclass

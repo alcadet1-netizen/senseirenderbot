@@ -840,3 +840,18 @@ def test_free_tier_service_has_no_new_indexes_or_collections():
                | set(re.findall(r'getattr\(self\.db, "(\w+)"', src)))
     # Две существующие коллекции и ни одной новой.
     assert db_refs == {"senseimafia_games", "senseimafia_stats"}
+
+
+def test_winner_note_round_trips_in_snapshot():
+    """AFK-остановка (WinnerInfo.note) переживает снимок и restore."""
+    service = make_service()
+    game = make_game(service, ROSTER)
+    game.winner = sm.WinnerInfo(
+        alignment=None, winners=[], draw=True,
+        note="Партия приостановлена: нет активности. Ничья.")
+    doc = sm.game_to_doc(game)
+    restored = sm.game_from_doc(doc)
+    assert restored is not None
+    assert restored.winner is not None
+    assert restored.winner.draw
+    assert "нет активности" in restored.winner.note

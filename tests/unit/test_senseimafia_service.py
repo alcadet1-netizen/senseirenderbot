@@ -877,6 +877,14 @@ def test_resolve_sm_args_custom_minutes():
 
     assert resolve_sm_args(["start", "quick"]) == ("start", None, None, True)
     assert resolve_sm_args(["start", "быстро"])[3] is True
+    # Комбинации: минуты + quick в любом порядке, мусор — ошибка.
+    assert resolve_sm_args(["start", "10", "quick"]) == (
+        "start", 10, None, True)
+    assert resolve_sm_args(["10", "quick"]) == ("start", 10, None, True)
+    assert resolve_sm_args(["start", "quick", "15"]) == (
+        "start", 15, None, True)
+    assert resolve_sm_args(["start", "10", "фу"])[2] is not None
+    assert resolve_sm_args(["start", "-3"])[2] is not None
 
     for bad in (["0"], ["61"], ["start", "0"], ["start", "999"]):
         action, minutes, error, _q = resolve_sm_args(bad)
@@ -1229,8 +1237,10 @@ async def test_night_all_afk_stops_as_draw(caplog):
     # Никто не действует вообще.
     await _wait_phase(game, sm.Phase.ENDED, timeout=3.0)
     assert game.winner is not None and game.winner.draw
-    assert any("Партия приостановлена" in t
-               for c, t in bot.sent if c == CHAT)
+    texts = [t for c, t in bot.sent if c == CHAT]
+    assert any("Партия приостановлена" in t for t in texts)
+    # Финал не врёт про пустой стол и не пишет статистику несыгранной партии.
+    assert not any("За столом не осталось" in t for t in texts)
     assert any("all-AFK" in r.getMessage() for r in caplog.records)
 
 
@@ -1259,8 +1269,52 @@ async def test_vote_zero_votes_all_afk_stops_as_draw():
     game = make_game(service, ROSTER)
     sm.begin_day(game)
     game.day_stage = "vote"
+    stats_calls = []
+
+    async def spy_stats(_game, _winners):
+        stats_calls.append(1)
+
+    service._record_stats = spy_stats
     await asyncio.wait_for(service._vote_step(bot, game), timeout=2.0)
     assert game.winner is not None and game.winner.draw
+    assert "нет активности" in game.winner.note
     assert {p.user_id for p in sm.alive_players(game)} <= game.afk
-    assert any("Партия приостановлена" in t
-               for c, t in bot.sent if c == CHAT)
+    # Финал, как его делает _run: одно сообщение-остановка, без
+    # «За столом не осталось» и без записи статистики (партия не сыграна).
+    await service._finish(bot, game)
+    texts = [t for c, t in bot.sent if c == CHAT]
+    assert any("Партия приостановлена" in t for t in texts)
+    assert not any("За столом не осталось" in t for t in texts)
+    assert not stats_calls
+    assert game.phase is sm.Phase.ENDED
+
+
+# --------------------------------------------------------------------------
+# QA-релиз: cancel завершённой партии, статус набора с пресетом/quick
+# --------------------------------------------------------------------------
+
+async def test_cancel_ended_game_rejected():
+    """Партия уже завершена — /sm cancel отвечает, ничего не ломая."""
+    service = make_service()
+    bot = FakeBot()
+    await service.open_lobby(bot, CHAT, 3000, "Орг", None)
+    game = service.get_game(CHAT)
+    game.phase = sm.Phase.ENDED          # партия сыграна, снимок удалён
+    reply = await service.cancel_request(bot, CHAT, 3000)
+    assert "уже завершена" in reply
+    # Кнопка подтверждения со старого сообщения тоже не отменяет ничего.
+    toast = await service.on_callback(bot, chat_id=CHAT, code="d", arg=1,
+                                      user_id=3000)
+    assert "уже завершена" in (toast or "")
+
+
+def test_status_lobby_shows_setup_and_quick():
+    service = make_service()
+    game = make_game(service, ROSTER)
+    game.phase = sm.Phase.LOBBY
+    game.setup = 6
+    game.quick = True
+    service._games[CHAT] = game
+    text = service.status_text(CHAT)
+    assert "стол на 6" in text and "мафия 2" in text
+    assert "быстрый" in text

@@ -142,6 +142,7 @@ def game_to_doc(game: Game) -> dict:
             "town_won": game.winner.town_won,
             "mafia_won": game.winner.mafia_won,
             "draw": game.winner.draw,
+            "note": game.winner.note,
         },
     }
 
@@ -205,6 +206,7 @@ def game_from_doc(doc: dict) -> Game | None:
                 town_won=bool(raw_winner.get("town_won")),
                 mafia_won=bool(raw_winner.get("mafia_won")),
                 draw=bool(raw_winner.get("draw")),
+                note=str(raw_winner.get("note") or ""),
             )
         return game
     except (KeyError, TypeError, ValueError):

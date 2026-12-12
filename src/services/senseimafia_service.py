@@ -115,7 +115,7 @@ def help_text() -> str:
         "• /sm top — таблица лидеров\n\n"
         "Игра идёт по очереди: " + sm.premium("🌙") +
         " ночь (способности в ЛС, чат мафии) → " + sm.premium("☀️") +
-        " день (обсуждение → голосование в чате)."
+        " день (обсуждение → голосование в чате, последнее слово)."
     )
 
 
@@ -126,7 +126,8 @@ def rules_text() -> str:
         sm.premium("🌙") + " ночь: каждый с "
         "способностью получает ЛС с кнопками. Затем " + sm.premium("☀️") +
         " день: обсуждение, "
-        "защита Монаха и открытое голосование. Победа определяется после "
+        "защита Монаха и открытое голосование; после казни и утром — "
+        "последнее слово. Победа определяется после "
         "каждой фазы.\n\n"
         "<b>Победа города</b> — устранить Сёгуна и всех ронинов.\n"
         "<b>Победа мафии</b> — сравняться по числу с живыми горожанами.\n"
@@ -143,6 +144,8 @@ def rules_text() -> str:
         "• Ниндзя видит ночное голосование мафии, его голос фальшивый.\n"
         "• Вассал, пересекшись с Сёгуном у одной цели, узнаёт его роль и ник.\n"
         "• Монах запрещает голосовать за своего подопечного в этот день.\n"
+        "• Кто-то молчит >2/3 ночи — его ход пропускается (AFK); нет "
+        "активности у всей партии — пауза «нет активности».\n"
         "• Даймё один раз за игру отменяет голосование и становится "
         "обычным жителем.\n\n"
         "Полное описание ролей: /sm roles"
@@ -912,15 +915,14 @@ class SenseiMafiaService:
                          on_tick=lambda left: self._night_tick(
                              bot, game, left))
         # Никто не сходил вообще (обязательные есть) — все AFK: стоп.
+        # Сообщение и финал (роспись, снимок) — через _finish по note.
         required = sm.night_required(game)
         if required and not game.night:
             game.afk.update(required)
             logger.info("senseimafia: night all-AFK chat=%s", chat_id)
             game.winner = sm.WinnerInfo(
-                alignment=None, winners=[], draw=True)
-            await self._say(
-                bot, chat_id,
-                "⏸ Партия приостановлена: нет активности. Ничья.")
+                alignment=None, winners=[], draw=True,
+                note="Партия приостановлена: нет активности. Ничья.")
             return
         result = sm.resolve_night(game, rng=self._rng)
         await self._deliver_events(bot, game, result)
@@ -1267,17 +1269,16 @@ class SenseiMafiaService:
             await self._save(game)
         if not game.votes:
             # Никто не голосовал — активности нет: стоп, ничья.
+            # Сообщение «⏸ …» выходит из _finish по note (одно сообщение).
             logger.info("senseimafia: vote all-AFK chat=%s", chat_id)
             game.winner = sm.WinnerInfo(
-                alignment=None, winners=[], draw=True)
+                alignment=None, winners=[], draw=True,
+                note="Партия приостановлена: нет активности. Ничья.")
             vote_msg = self._vote_msg.pop(chat_id, None)
             if vote_msg:
                 await self._edit(bot, chat_id, vote_msg,
                                  "🗳 Голосование закрыто (0 голосов).",
                                  None)
-            await self._say(
-                bot, chat_id,
-                "⏸ Партия приостановлена: нет активности. Ничья.")
             return
 
         # 3. Подсчёт и итог.
@@ -1488,7 +1489,12 @@ class SenseiMafiaService:
         game.phase = sm.Phase.ENDED
 
         if winner.draw:
-            head = "🤝 <b>Ничья!</b> За столом не осталось ни одного игрока."
+            if winner.note:
+                # Остановка за неактивность: игра не считается сыгранной.
+                head = f"⏸ <b>{winner.note}</b>"
+            else:
+                head = ("🤝 <b>Ничья!</b> "
+                        "За столом не осталось ни одного игрока.")
         elif winner.town_won:
             head = "🏆 <b>Побеждает мирный город!</b>"
         else:
@@ -1508,7 +1514,9 @@ class SenseiMafiaService:
             f"<b>📜 Роспись ролей:</b>\n{sm.roster_text(game)}\n\n"
             f"📊 Свои результаты: /sm top",
         )
-        await self._record_stats(game, set(winner.winners))
+        if not winner.note:
+            # AFK-остановка — партия не сыграна: статистику не пишем.
+            await self._record_stats(game, set(winner.winners))
         await self._delete_snapshot(game.chat_id)
         await self._drop(game.chat_id, keep_game=True)
 
@@ -1601,6 +1609,12 @@ class SenseiMafiaService:
                 if win is not None:
                     left = max(0.0, win[1] - (time.time() - win[0]))
                     phase_title += f" · осталось {_fmt_duration(left)}"
+                if game.setup is not None:
+                    phase_title += (
+                        f" · ⚙️ стол на {game.setup}"
+                        f" (мафия {sm.setup_mafia_count(game.setup)})")
+                if game.quick:
+                    phase_title += " · ⚡ быстрый"
         players = ", ".join(_seat_label(p)
                             for p in game.players) or "—"
         alive = len(sm.alive_players(game))
@@ -1832,6 +1846,8 @@ class SenseiMafiaService:
         game = self._games.get(chat_id)
         if game is None:
             return "Активной игры нет."
+        if game.phase is sm.Phase.ENDED:
+            return "Партия уже завершена — отменять нечего."
         if user_id != game.started_by:
             return "Отменить партию может только организатор."
         kb = InlineKeyboardMarkup(inline_keyboard=[[
@@ -2090,6 +2106,8 @@ class SenseiMafiaService:
 
         if code == "d":
             # Подтверждение /sm cancel (кнопка в чате).
+            if game.phase is sm.Phase.ENDED:
+                return "Партия уже завершена — отменять нечего."
             if user_id != game.started_by:
                 return "Отменить партию может только организатор."
             if arg != 1:
