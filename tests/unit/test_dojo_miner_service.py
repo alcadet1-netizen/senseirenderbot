@@ -268,6 +268,39 @@ async def test_boost_bought_before_start_is_in_the_ready_reward():
 
 
 @pytest.mark.asyncio
+async def test_boost_bought_while_idle_is_reanchored_to_the_new_start():
+    _, dojo, _ = service()
+    with patch.object(miner.time, 'time', return_value=1000):
+        assert await dojo.apply_speed_boost(7, 'charge-idle-boost') is True
+    # The player waits two hours before starting: the paid hour must begin
+    # with the cycle, not burn out while nobody is mining.
+    with patch.object(miner.time, 'time', return_value=1000 + 7200):
+        started = await dojo.start(7)
+        user = dojo.mongo.database.users.docs[7]
+    assert user['dojo_boost_until'] == 1000 + 7200 + 3600
+    assert started['reward'] == 128
+    assert started['boost_seconds_left'] == 3600
+
+
+@pytest.mark.asyncio
+async def test_boost_status_allows_prebuy_for_the_next_cycle():
+    _, dojo, _ = service()
+    with patch.object(miner.time, 'time', return_value=1000):
+        await dojo.start(7)
+        assert await dojo.apply_speed_boost(7, 'charge-cycle-1') is True
+        status = await dojo.boost_cycle_status(7)
+        assert status['purchased'] is True and status['active_cycle'] is True
+    with patch.object(miner.time, 'time', return_value=1000 + 10800):
+        await dojo.collect(7)
+        # The finished cycle's mark must not block a pre-buy for the next one.
+        status = await dojo.boost_cycle_status(7)
+        assert status['purchased'] is False and status['active_cycle'] is False
+        assert await dojo.apply_speed_boost(7, 'charge-cycle-2') is True
+        status = await dojo.boost_cycle_status(7)
+        assert status['purchased'] is True and status['cycle_key'] == 'upcoming'
+
+
+@pytest.mark.asyncio
 async def test_circle_energy_rapid_replay_cap_and_new_cycle(monkeypatch):
     monkeypatch.setattr(miner, 'CIRCLE_MIN_INTERVAL', 0)
     _, dojo, _ = service()

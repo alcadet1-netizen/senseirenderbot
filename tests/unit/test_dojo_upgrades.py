@@ -343,6 +343,26 @@ async def test_auto_collect_starts_and_renews_cycles():
 
 
 @pytest.mark.asyncio
+async def test_auto_tick_skips_the_pass_when_the_bank_is_empty():
+    db = SimpleNamespace(
+        users=Users([{'id': 7, 'coins': 0, 'dojo_auto_collect': True}]),
+        dojo_miners=Miners(),
+        bank=Users([{'_id': 'single', 'coins': 0}]),
+    )
+    economy = SimpleNamespace(process_game_win=AsyncMock(return_value={
+        'success': True, 'new_coins': 500}))
+    dojo = DojoMinerService(SimpleNamespace(database=db), economy)
+    with patch.object(miner.time, 'time', return_value=1000):
+        assert await dojo.auto_tick() == 0
+    # An empty bank cannot pay anyone: no collect transaction is even opened.
+    assert not dojo.miners.docs
+    db.bank.docs['single']['coins'] = 1000
+    with patch.object(miner.time, 'time', return_value=1000):
+        assert await dojo.auto_tick() == 1
+    assert dojo.miners.docs[7]['started_at'] == 1000
+
+
+@pytest.mark.asyncio
 async def test_bank_summary_uses_the_cached_admin_snapshot():
     stats = StatsService(SimpleNamespace(database=SimpleNamespace(
         users=SimpleNamespace(), bank=SimpleNamespace(),
