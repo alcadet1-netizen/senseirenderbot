@@ -16,9 +16,11 @@ def test_pages_complete_and_telegram_safe():
     assert all('<pre>' not in p for p in pages)
     text='\n'.join(pages)
     documented=set(re.findall(r'/([\w]+)',text))
-    # Every registered command/alias in these administrative modules is listed.
+    # Every registered command/alias — admin AND user modules — is listed:
+    # /adminhelp promises the full catalogue of the bot.
     root=Path(__file__).resolve().parents[2]/'src/bot/handlers'
-    for name in ['admin_commands.py','dojo_tasks_admin.py','boss_admin.py','boss_commands.py','maintenance.py','chat_settings.py','zov.py','quiz.py','digest.py','sensei_check/admin.py']:
+    for name in ['admin_commands.py','dojo_tasks_admin.py','boss_admin.py','boss_commands.py','maintenance.py','chat_settings.py','zov.py','quiz.py','digest.py','sensei_check/admin.py',
+                 'user_commands.py','duel_commands.py','trade.py','roulette.py','slots.py','wave.py','bomb.py','referral.py','draw.py','senseimafia.py','banzai.py']:
         tree=ast.parse((root/name).read_text())
         for node in ast.walk(tree):
             if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id=='Command':
@@ -26,6 +28,8 @@ def test_pages_complete_and_telegram_safe():
                     if isinstance(arg,ast.Constant) and isinstance(arg.value,str):
                         assert arg.value in documented, (name,arg.value)
     assert '+fire' in text and '/+fire' not in text
+    assert 'СЕНСЕЙ МАФИЯ' in text.upper() and '/sm start' in text
+    assert 'СИНКЕЙ' not in text.upper()
     assert '/boss_reset_pool' in text and '/senseifly on|off|status' in text
     assert '/senseihelp' in text and '/topticket' in text
 

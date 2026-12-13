@@ -59,7 +59,7 @@ class Container:
 
     @property
     def senseimafia_service(self):
-        """Игра «Синкей-мафия»: лениво, как остальные сервисы."""
+        """Игра «Сенсей Мафия»: лениво, как остальные сервисы."""
         if self._senseimafia_service is None:
             from src.services.senseimafia_service import (
                 SenseiMafiaService,
