@@ -196,6 +196,7 @@ class SenseiMafiaService:
         self._lobby_tasks: dict[int, asyncio.Task] = {}
         self._wake: dict[int, asyncio.Event] = {}
         self._lobby_msg: dict[int, int] = {}      # chat -> message_id набора
+        self._lobby_pinned: dict[int, int] = {}   # chat -> закреплённое окно
         # chat -> (старт окна epoch, длительность сек): /sm 10 и остаток
         self._lobby_window: dict[int, tuple[float, float]] = {}
         self._lobby_prompt: dict[int, int] = {}   # chat -> «не набралось»
@@ -384,8 +385,9 @@ class SenseiMafiaService:
         перепубликовать сообщение (иначе окно выглядело бы «замёрзшим»)."""
         try:
             await send_with_backoff(
-                bot.edit_message_text, text, chat_id, message_id,
-                reply_markup=markup, parse_mode="HTML")
+                bot.edit_message_text, text=text, chat_id=chat_id,
+                message_id=message_id, reply_markup=markup,
+                parse_mode="HTML")
             return True
         except Exception as exc:
             if "not modified" in str(exc).lower():
@@ -453,6 +455,7 @@ class SenseiMafiaService:
         message_id = await self._say(bot, chat_id, text, kb)
         if message_id:
             self._lobby_msg[chat_id] = message_id
+            await self._pin(bot, chat_id, message_id)
         task = asyncio.create_task(self._lobby_watch(bot, chat_id))
         self._lobby_tasks[chat_id] = task
         extras = []
@@ -718,25 +721,64 @@ class SenseiMafiaService:
             self._signal(game.chat_id)
         return msg
 
+    async def _pin(self, bot: Bot, chat_id: int, message_id: int) -> None:
+        """Закрепить окно набора (молча). Без прав админа — тихо пропуск."""
+        try:
+            await send_with_backoff(
+                bot.pin_chat_message, chat_id=chat_id,
+                message_id=message_id, disable_notification=True)
+            self._lobby_pinned[chat_id] = message_id
+        except Exception as exc:
+            logger.debug("senseimafia: pin failed: %s", exc)
+
+    async def _unpin(self, bot: Bot, chat_id: int,
+                     message_id: int | None = None) -> None:
+        """Снять пин нашего окна (по id — не трогаем чужие закрепы)."""
+        target = message_id or self._lobby_pinned.pop(chat_id, None)
+        if message_id:
+            self._lobby_pinned.pop(chat_id, None)
+        if not target:
+            return
+        try:
+            await send_with_backoff(bot.unpin_chat_message, chat_id=chat_id,
+                                    message_id=target)
+        except Exception as exc:
+            logger.debug("senseimafia: unpin failed: %s", exc)
+
+    async def _delete_msg(self, bot: Bot, chat_id: int,
+                          message_id: int) -> None:
+        try:
+            await send_with_backoff(bot.delete_message, chat_id, message_id)
+        except Exception as exc:
+            logger.debug("senseimafia: delete failed: %s", exc)
+
     async def _close_lobby_msg(self, bot: Bot, chat_id: int,
                                text: str) -> None:
-        """Закрыть сообщение набора: снять клавиатуру и показать итог."""
+        """Закрыть сообщение набора: снять пин, клавиатуру и показать
+        итог. Если правка невозможна — окно удаляется, чтобы не врать
+        кнопками."""
         message_id = self._lobby_msg.pop(chat_id, None)
+        await self._unpin(bot, chat_id)
         if message_id:
-            await self._edit(bot, chat_id, message_id, text, None)
+            if not await self._edit(bot, chat_id, message_id, text, None):
+                await self._delete_msg(bot, chat_id, message_id)
 
     async def _refresh_lobby(self, bot: Bot, game: sm.Game) -> None:
-        """Перерисовать окно набора. Если правка невозможна (сообщение
-        удалено/недоступно) — публикуем новое, иначе окно «замёрзнет»."""
+        """Перерисовать закреплённое окно набора на месте. Если правка
+        невозможна (сообщение удалено/недоступно) — старое окно удаляется
+        и публикуется новое (иначе окна накапливаются)."""
         text = self._lobby_text(game)
         kb = self._join_kb(game.chat_id)
         message_id = self._lobby_msg.get(game.chat_id)
         if message_id and await self._edit(bot, game.chat_id, message_id,
                                            text, kb):
             return
+        if message_id:
+            await self._delete_msg(bot, game.chat_id, message_id)
         fresh = await self._say(bot, game.chat_id, text, kb)
         if fresh:
             self._lobby_msg[game.chat_id] = fresh
+            await self._pin(bot, game.chat_id, fresh)
             logger.warning("senseimafia: lobby message re-posted chat=%s",
                            game.chat_id)
 
@@ -2286,6 +2328,7 @@ class SenseiMafiaService:
             return False
         self._games[game.chat_id] = game
         self._lobby_msg[game.chat_id] = message_id
+        await self._pin(bot, game.chat_id, message_id)
         self._lobby_tasks[game.chat_id] = asyncio.create_task(
             self._lobby_watch(bot, game.chat_id))
         return True

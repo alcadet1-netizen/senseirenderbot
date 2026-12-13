@@ -43,6 +43,9 @@ class FakeBot:
         self.sent_markup: list = []     # reply_markup каждого отправленного
         self.edited: list[tuple[int, int, str]] = []
         self.edited_markup: list = []   # reply_markup каждой правки
+        self.deleted: list[tuple[int, int]] = []
+        self.pinned: list[tuple[int, int]] = []
+        self.unpinned: list[tuple[int, int | None]] = []
         self._seq = 0
 
     async def send_message(self, chat_id, text, **kwargs):
@@ -58,7 +61,24 @@ class FakeBot:
             raise _forbidden(chat_id)
         return True
 
-    async def edit_message_text(self, text, chat_id, message_id, **kwargs):
+    async def delete_message(self, chat_id, message_id):
+        self.deleted.append((chat_id, message_id))
+        return True
+
+    async def pin_chat_message(self, chat_id, message_id, **kwargs):
+        self.pinned.append((chat_id, message_id))
+        return True
+
+    async def unpin_chat_message(self, chat_id, message_id=None):
+        self.unpinned.append((chat_id, message_id))
+        return True
+
+    async def edit_message_text(self, text=None, business_connection_id=None,
+                                chat_id=None, message_id=None, **kwargs):
+        # Сигнатура как в aiogram 3.13 (text, business_connection_id,
+        # chat_id, message_id): позиционный вызов «text, chat_id,
+        # message_id» обязан ловиться тестом, а не в проде.
+        assert message_id is not None, "edit_message_text без message_id"
         self.edited.append((chat_id, message_id, text))
         self.edited_markup.append(kwargs.get("reply_markup"))
 
@@ -557,7 +577,8 @@ async def test_join_dm_failure_announced_in_chat_once():
 class BrokenEditBot(FakeBot):
     """Правка сообщений невозможна (сообщение удалено/недоступно)."""
 
-    async def edit_message_text(self, text, chat_id, message_id, **kwargs):
+    async def edit_message_text(self, text=None, business_connection_id=None,
+                                chat_id=None, message_id=None, **kwargs):
         raise RuntimeError("message can't be edited")
 
 
@@ -1732,5 +1753,60 @@ async def test_restart_lobby_guards_and_opens():
         assert game2 is not game
         assert game2.phase is sm.Phase.LOBBY
         assert game2.started_by == 3001
+    finally:
+        await service.stop(bot, CHAT)
+
+
+# --------------------------------------------------------------------------
+# Лог-инцидент: окно набора — одно, закреплённое, правится на месте
+# (позиционный вызов edit_message_text ломал правку в проде → спам re-post)
+# --------------------------------------------------------------------------
+
+async def test_lobby_window_edits_in_place_and_is_pinned():
+    """Тик и джойн правят ОДНО закреплённое окно: новых сообщений нет."""
+    service = make_service()
+    bot = FakeBot()
+
+    def chat_sends():
+        return [t for c, t in bot.sent if c == CHAT]
+
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Орг", None)
+        assert len(chat_sends()) == 1
+        assert bot.pinned == [(CHAT, 1)]          # молча закреплено
+        # Джойн: счётчик обновляется правкой (ЛС игроку не считаем),
+        # без второй публикации окна.
+        await service.join(bot, CHAT, 3001, "Игрок", None)
+        assert len(chat_sends()) == 1
+        # Тик: ещё одна правка того же message_id.
+        await service._refresh_lobby(bot, service.get_game(CHAT))
+        assert len(chat_sends()) == 1
+        assert bot.edited[-1][1] == 1             # тот же id окна
+        assert not bot.deleted                    # ничего не удалялось
+    finally:
+        await service.stop(bot, CHAT)
+        # Закрытие набора снимает пин нашего окна.
+        assert bot.unpinned and bot.unpinned[-1][0] == CHAT
+
+
+async def test_lobby_fallback_deletes_old_window_before_repost():
+    """Правка невозможна: старое окно УДАЛЯЕТСЯ, новое публикуется и
+    закрепляется — окна не накапливаются (лог-инцидент 13.12)."""
+    service = make_service()
+    bot = BrokenEditBot()
+
+    def chat_sends():
+        return [t for c, t in bot.sent if c == CHAT]
+
+    try:
+        await service.open_lobby(bot, CHAT, 3000, "Орг", None)
+        assert len(chat_sends()) == 1
+        await service.join(bot, CHAT, 3001, "Игрок", None)
+        # Старое окно удалено, новое отправлено и закреплено.
+        assert bot.deleted == [(CHAT, 1)]
+        assert len(chat_sends()) == 2
+        fresh = service._lobby_msg[CHAT]
+        assert fresh > 1
+        assert bot.pinned == [(CHAT, 1), (CHAT, fresh)]
     finally:
         await service.stop(bot, CHAT)
