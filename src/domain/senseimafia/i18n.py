@@ -1201,3 +1201,12 @@ TEXTS.update({
         "ru": "🌐 Ваш интерфейс: {name}.",
         "en": "🌐 Your interface: {name}."},
 })
+
+TEXTS.update({
+    "lang_status": {
+        "ru": "🌐 Язык чата: {chat} · Ваш интерфейс: {mine}",
+        "en": "🌐 Chat language: {chat} · Your interface: {mine}"},
+    "lang_status_no_game": {
+        "ru": "🌐 Партии нет — ваш интерфейс: {mine}",
+        "en": "🌐 No game — your interface: {mine}"},
+})

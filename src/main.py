@@ -57,7 +57,8 @@ async def setup_bot_commands(bot: Bot) -> None:
         BotCommand(command="senseidaily", description="🎁 Ежедневный бонус"),
         BotCommand(command="senseiobmen", description="💱 Обмен валют"),
         BotCommand(command="senseiviktorina", description="🎮 Викторина"),
-        BotCommand(command="sm", description="🥷 Синкей-мафия: игра для чата"),
+        BotCommand(command="sm",
+                   description="🥷 Синкей-мафия / Sensei Mafia"),
     ]
     await bot.set_my_commands(commands)
 

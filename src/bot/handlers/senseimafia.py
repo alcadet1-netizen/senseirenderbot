@@ -204,17 +204,43 @@ async def cmd_sm(message: Message, command: CommandObject,
 
     # Язык интерфейса партии: /sm lang [ru|en] (организатор).
     if action == "lang":
-        if not in_group:
-            await message.answer(t(lang, "lang_usage"))
-            return
         want = args[1].lower() if len(args) > 1 else ""
+        # В ЛС работает личный переключатель; в чате — см. ниже.
+        if not in_group:
+            if not want:
+                await message.answer(
+                    service.lang_status(message.chat.id, user.id,
+                                        _user_lang(user)) + "\n"
+                    + t(lang, "lang_usage"))
+                return
+            if want not in ("ru", "en"):
+                await message.answer(t(lang, "lang_bad") + "\n"
+                                     + t(lang, "lang_usage"))
+                return
+            game = service.find_user_game(user.id)
+            if game is None:
+                await message.answer(
+                    service.lang_status(message.chat.id, user.id,
+                                        _user_lang(user)) + "\n"
+                    + t(lang, "lang_usage"))
+                return
+            await message.answer(await service.set_my_lang(
+                bot, game.chat_id, user.id, want))
+            return
+        game = service.get_game(message.chat.id)
+        if not want:
+            # Без аргументов — текущие языки, а не ошибка.
+            await message.answer(
+                service.lang_status(message.chat.id, user.id,
+                                    _user_lang(user)) + "\n"
+                + t(lang, "lang_usage"))
+            return
         if want not in ("ru", "en"):
             await message.answer(t(lang, "lang_bad") + "\n"
                                  + t(lang, "lang_usage"))
             return
         # Организатор меняет язык чата (общие окна); любой игрок — свой
         # личный интерфейс (подсказки, карточки, тосты).
-        game = service.get_game(message.chat.id)
         if game is not None and user.id != game.started_by:
             reply = await service.set_my_lang(
                 bot, message.chat.id, user.id, want)
