@@ -12,6 +12,24 @@ _RULES = (
 )
 
 
+# English profanity dropped outright (masking kept the insult readable).
+_EN_PROFANITY = re.compile(
+    r"\b(?:fuck\w*|shit\w*|bitch\w*|cunts?|assholes?|motherfuck\w*"
+    r"|dickhead\w*|whores?|bastards?)\b", re.IGNORECASE)
+
+
+def prepare_fly_reply(text: str) -> str | None:
+    """Чистый текст — вернуть как есть; нецензурщина — ``None``.
+
+    Раньше ругань маскировалась («нахуй» → «нах№й») и всё равно
+    уходила в чат; теперь профанный ответ не отправляется вовсе —
+    реплика бота не должна посылать игроков «нахуй».
+    """
+    if _EN_PROFANITY.search(text):
+        return None
+    return None if censor_fly_reply(text) != text else text
+
+
 def censor_fly_reply(text: str) -> str:
     def mask(match, root, replacement):
         word = match.group()
