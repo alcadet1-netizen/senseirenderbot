@@ -58,7 +58,7 @@ async def setup_bot_commands(bot: Bot) -> None:
         BotCommand(command="senseiobmen", description="💱 Обмен валют"),
         BotCommand(command="senseiviktorina", description="🎮 Викторина"),
         BotCommand(command="sm",
-                   description="🥷 Синкей-мафия / Sensei Mafia"),
+                   description="🥷 Сенсей Мафия / Sensei Mafia"),
     ]
     await bot.set_my_commands(commands)
 
@@ -127,7 +127,7 @@ async def on_startup(bot: Bot, container: Container) -> None:
     if restored > 0:
         logger.info(f"✅ Restored {restored} Banzai workers")
 
-    # Восстанавливаем активные партии «Синкей-мафия» из Mongo-снимков
+    # Восстанавливаем активные партии «Сенсей Мафия» из Mongo-снимков
     # (Render free засыпает и перезапускается — игра не должна теряться).
     try:
         sm_restored = await container.senseimafia_service.restore(bot)
@@ -402,7 +402,7 @@ async def main() -> None:
         rooms_cleanup_task = asyncio.create_task(
             container.dojo_rooms.cleanup_loop(), name='dojo-rooms-cleanup')
         backup_task = asyncio.create_task(
-            container.backup_service.run_daily(bot), name='economy-backups')
+            container.backup_service.run_daily(), name='economy-backups')
         hygiene_task = asyncio.create_task(
             container.data_hygiene.run_daily(), name='data-hygiene')
         from src.services.fly_service import FlyService

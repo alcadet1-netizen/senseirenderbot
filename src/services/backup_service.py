@@ -3,9 +3,9 @@
 Free shared Mongo tiers provide no point-in-time recovery: if the cluster is
 lost, the economy is lost with it. This service keeps a small rolling ring of
 JSON snapshots inside the database itself (last 7 days) so a bad migration or
-operator mistake is reversible, and can hand the newest snapshot to the
-admins as a Telegram file (weekly automatically, on demand via
-``/backupnow``) so a copy also exists outside the cluster.
+operator mistake is reversible. The newest snapshot can be handed to the
+admins as a Telegram file **on demand only** (``/backupnow``) so a copy also
+exists outside the cluster — the loop never DMs admins by itself.
 """
 import asyncio
 import json
@@ -96,7 +96,11 @@ class BackupService:
         return text.encode('utf-8')
 
     async def send_to_admins(self, bot, document: Dict[str, Any] | None = None) -> int:
-        """Deliver the newest snapshot as a JSON file to every admin."""
+        """Deliver the newest snapshot as a JSON file to every admin.
+
+        On-demand helper (``/backupnow`` и ручные вызовы); фоновый цикл
+        её не использует — автоотправки в ЛС нет.
+        """
         doc = document if document is not None else await self.latest()
         if not doc:
             logger.warning('No economy snapshot available for admin export')
@@ -118,17 +122,16 @@ class BackupService:
         return delivered
 
     # -------------------------------------------------------------------- loop
-    async def run_daily(self, bot=None, *, first_delay: float = FIRST_DELAY_SECONDS,
-                        auto_export_weekday: int | None = 6) -> None:
-        """Snapshot now-ish, then once a day; export on Sundays by default."""
+    async def run_daily(self, *, first_delay: float = FIRST_DELAY_SECONDS) -> None:
+        """Snapshot now-ish, then once a day — без единого сообщения в ЛС.
+
+        Доставка файла админам — только по запросу (``/backupnow``):
+        автоспам «💾 Снапшот казны …» в личку убран по требованию.
+        """
         await asyncio.sleep(first_delay)
         while True:
             try:
-                document = await self.snapshot()
-                if bot and auto_export_weekday is not None:
-                    weekday = datetime.now(timezone.utc).weekday()  # Mon=0..Sun=6
-                    if weekday == auto_export_weekday:
-                        await self.send_to_admins(bot, document)
+                await self.snapshot()
             except asyncio.CancelledError:
                 raise
             except Exception:

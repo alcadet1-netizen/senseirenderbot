@@ -200,7 +200,7 @@ async def test_daily_loop_survives_snapshot_failures(monkeypatch):
     monkeypatch.setattr(service, 'snapshot', failing_snapshot)
     # Real sleeps, but tiny: the interval constant drives the loop pacing.
     monkeypatch.setattr('src.services.backup_service.SNAPSHOT_INTERVAL_SECONDS', 0.001)
-    task = aio.ensure_future(service.run_daily(first_delay=0, auto_export_weekday=None))
+    task = aio.ensure_future(service.run_daily(first_delay=0))
     try:
         await aio.sleep(0.05)
     finally:
