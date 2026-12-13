@@ -64,6 +64,7 @@ class Player:
     original_role: Role | None = None
     alive: bool = True
     dm_ok: bool = True             # удалось ли доставить ЛС при входе
+    lang: str = "ru"               # язык личных текстов игрока (клиент ТГ)
 
     # --- постоянные ограничения способностей (ведутся за всю игру) ---
     self_protect_used: bool = False

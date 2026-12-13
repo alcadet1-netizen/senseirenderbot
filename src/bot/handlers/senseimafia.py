@@ -26,6 +26,11 @@ logger = logging.getLogger(__name__)
 router = Router(name="senseimafia")
 
 
+def _user_lang(user) -> str:
+    """Язык клиента Telegram (безопасно для любых объектов user)."""
+    return normalize_lang(getattr(user, "language_code", None))
+
+
 def _lang_for(service, chat_id: int, user) -> str:
     """Язык ответа: язык партии в чате → язык клиента Telegram → ru."""
     game = service.get_game(chat_id)
@@ -207,8 +212,16 @@ async def cmd_sm(message: Message, command: CommandObject,
             await message.answer(t(lang, "lang_bad") + "\n"
                                  + t(lang, "lang_usage"))
             return
-        await message.answer(
-            await service.set_lang(bot, message.chat.id, user.id, want))
+        # Организатор меняет язык чата (общие окна); любой игрок — свой
+        # личный интерфейс (подсказки, карточки, тосты).
+        game = service.get_game(message.chat.id)
+        if game is not None and user.id != game.started_by:
+            reply = await service.set_my_lang(
+                bot, message.chat.id, user.id, want)
+        else:
+            reply = await service.set_lang(
+                bot, message.chat.id, user.id, want)
+        await message.answer(reply)
         return
 
     # Личная статистика — из любого чата (один find_one по _id).
@@ -252,10 +265,11 @@ async def cmd_sm(message: Message, command: CommandObject,
         reply = await service.open_lobby(
             bot, chat_id, user.id, user.full_name, user.username,
             join_seconds=(minutes * 60.0) if minutes else None,
-            lang=normalize_lang(user.language_code))
+            lang=_user_lang(user))
     elif action == "join":
         reply = await service.join(
-            bot, chat_id, user.id, user.full_name, user.username)
+            bot, chat_id, user.id, user.full_name, user.username,
+            lang=_user_lang(user))
     elif action == "leave":
         reply = await service.leave(bot, chat_id, user.id)
     elif action == "go":
@@ -330,7 +344,7 @@ async def sm_callback(cb: CallbackQuery, container: Container,
             return
         reply = await service.restart_lobby(
             bot, chat_id, user.id, user.full_name, user.username,
-            lang=normalize_lang(user.language_code))
+            lang=_user_lang(user))
         await cb.answer(reply[:190], show_alert=True)
         return
 
@@ -342,7 +356,8 @@ async def sm_callback(cb: CallbackQuery, container: Container,
             return
         try:
             reply = await service.join(
-                bot, chat_id, user.id, user.full_name, user.username)
+                bot, chat_id, user.id, user.full_name, user.username,
+                lang=_user_lang(user))
         except Exception:
             # Любая ошибка входа обязана быть видной, а не «тихим» кручением.
             logger.exception("senseimafia: join failed user=%s chat=%s",
@@ -358,6 +373,7 @@ async def sm_callback(cb: CallbackQuery, container: Container,
         reply = await service.on_callback(
             bot, chat_id=chat_id, code=code, arg=arg,
             user_id=user.id, message=cb.message,
+            user_lang=_user_lang(user),
         )
     except Exception:
         logger.exception("senseimafia: callback failed data=%s", cb.data)
