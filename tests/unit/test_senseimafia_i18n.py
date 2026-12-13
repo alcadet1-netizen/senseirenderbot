@@ -533,3 +533,42 @@ async def test_help_documents_lang_command():
 
     for lang in ("ru", "en"):
         assert "/sm lang" in help_text(lang), lang
+
+
+# --------------------------------------------------------------------------
+# No-game ответы — на языке клиента, а не всегда по-русски
+# --------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_no_game_errors_honor_client_language():
+    """Отказы «игры нет» приходят на языке клиента (en → EN, без → ru)."""
+    svc, bot = await _make_service()
+    chat2 = 999001  # чат без партии
+    assert (await svc.leave(bot, chat2, 42,
+                            lang="en")).startswith("No active game")
+    assert (await svc.start_now(bot, chat2, 42,
+                                lang="en")).startswith("No open lobby")
+    assert (await svc.cancel_request(bot, chat2, 42,
+                                     lang="en")) == "No active game."
+    assert (await svc.kick(bot, chat2, 42, "@x",
+                           lang="en")) == "No active game."
+    assert (await svc.stop(bot, chat2, lang="en")) == "No active game."
+    # Без lang — прежний русский фолбэк (обратная совместимость).
+    assert (await svc.leave(bot, chat2, 42)).startswith("Сейчас нет")
+    # Статус/пресеты без партии — тоже на языке клиента.
+    assert svc.status_text(chat2, "en").startswith("No active game")
+    assert "preset" in svc.setup_text(chat2, "en").lower()
+    assert "пресет" in svc.setup_text(chat2, "ru").lower()
+    # Осиротевший черновик письма — на языке клиента.
+    svc._drafts[42] = (chat2, 3)
+    msg = await svc.submit_origami_text(bot, 42, "hi", lang="en")
+    assert msg == "The night is over — the letter was not sent."
+
+
+@pytest.mark.asyncio
+async def test_set_lang_no_game_uses_client_language():
+    svc, bot = await _make_service()
+    msg = await svc.set_lang(bot, 999002, 42, "en", lang="en")
+    assert msg.startswith("No open lobby")
+    msg = await svc.set_my_lang(bot, 999002, 42, "en", lang="en")
+    assert msg.startswith("No open lobby")
