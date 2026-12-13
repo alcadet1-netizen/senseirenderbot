@@ -11,7 +11,7 @@ from src.bot.widget_diagnostics import WIDGET_TRANSPORT_ERRORS, describe_failure
 from src.services.fly_service import (FlyService, REPLY_CHANCE_BPS, DAILY_ATTEMPT_LIMIT,
     CHAT_COOLDOWN_SECONDS, USER_COOLDOWN_SECONDS)
 from src.widgets.fly import fly_html
-from src.services.fly_censor import censor_fly_reply
+from src.services.fly_censor import prepare_fly_reply
 
 logger = logging.getLogger(__name__)
 router = Router(name='fly')
@@ -93,7 +93,13 @@ class FlyReactionMiddleware(BaseMiddleware):
                     return result
                 try:
                     from src.core.visuals import Visuals
-                    reply_text = censor_fly_reply(text)
+                    reply_text = prepare_fly_reply(text)
+                    if reply_text is None:
+                        # Профанный ответ модели не уходит в чат.
+                        await self.service.db.fly_decisions.update_one(
+                            {'_id': key},
+                            {'$set': {'status': 'ai_profane_filtered'}})
+                        return result
                     entities = Visuals.diamond_entities(reply_text)
                     extra = {'entities': entities} if entities else {}
                     await event.answer(reply_text, parse_mode=None,

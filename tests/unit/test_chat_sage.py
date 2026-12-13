@@ -59,3 +59,19 @@ async def test_popugai_attempt_prevents_second_automatic_reply():
     handler=AsyncMock(return_value='ok')
     assert await middleware(handler,message(),{'automatic_reply_attempted':True})=='ok'
     svc.container.digest_service.chat_sage_reply.assert_not_awaited()
+
+
+
+@pytest.mark.asyncio
+async def test_prompt_forbids_profanity():
+    """Системный промпт не разрешает мат и «нахуй»."""
+    svc=DigestService.__new__(DigestService)
+    svc.ai_factory=NS(get_provider=lambda name:NS(api_key='dummy'),
+                      generate_text=AsyncMock(return_value='{"reply":null}'))
+    await svc.chat_sage_reply('привет')
+    system=svc.ai_factory.generate_text.call_args.args[0]
+    # Старые разрешения мат/«нахуй» удалены, явный запрет — добавлен.
+    assert 'мат допустимы' not in system.lower()
+    assert 'иногда можно сказать' not in system.lower()
+    assert 'без нецензурной браны' in system
+    assert 'никогда не посылай' in system

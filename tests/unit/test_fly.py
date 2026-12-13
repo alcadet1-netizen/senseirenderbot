@@ -116,7 +116,7 @@ async def test_handler_native_widget_and_admin_setting():
 async def test_middleware_strict_reply_and_ambiguous_send_not_retried():
     from src.bot.handlers.fly import FlyReactionMiddleware
     db,s,_=fixture()
-    s.container.digest_service=NS(chat_sage_reply=AsyncMock(return_value='Не еби мозги, заебал, иди на хуй!'))
+    s.container.digest_service=NS(chat_sage_reply=AsyncMock(return_value='Держи без мата: хороший вопрос.'))
     middleware=FlyReactionMiddleware(s.container)
     middleware.service=s
     event=NS(text='Интересно как устроен этот новый виджет',from_user=NS(id=7,is_bot=False),
@@ -128,7 +128,7 @@ async def test_middleware_strict_reply_and_ambiguous_send_not_retried():
         assert await middleware(handler,event,{})=='handled'
         await middleware(handler,event,{})
     event.answer.assert_awaited_once()
-    assert event.answer.call_args.args[0] == 'Не е#и мозги, з"еб%л, иди на х№й!'
+    assert event.answer.call_args.args[0] == 'Держи без мата: хороший вопрос.'
     assert event.text == 'Интересно как устроен этот новый виджет'
     assert event.answer.call_args.kwargs['reply_parameters'].allow_sending_without_reply is False
     assert (await db.fly_decisions.find_one({'_id':'-100222:1'}))['status']=='send_failed_or_unknown'
@@ -303,3 +303,24 @@ async def test_more_social_chat_and_author_cooldown_boundaries():
     assert await s.reserve(message('Кто смотрел этот фильм вчера?',mid=4,uid=7)) is None
     clock[0]+=timedelta(seconds=1)
     assert await s.reserve(message('Что думаете о новом фильме?',mid=5,uid=7))
+
+
+
+@pytest.mark.asyncio
+async def test_profane_reply_is_never_sent():
+    """Ругань от модели не уходит в чат даже после маскировки."""
+    from src.bot.handlers.fly import FlyReactionMiddleware
+    db,s,_=fixture()
+    s.container.digest_service=NS(chat_sage_reply=AsyncMock(
+        return_value='Иди на хуй со своими вопросами!'))
+    middleware=FlyReactionMiddleware(s.container)
+    middleware.service=s
+    event=NS(text='Как дела?',from_user=NS(id=7,is_bot=False),
+        sender_chat=None,is_automatic_forward=False,chat=NS(id=-100222,type='supergroup'),
+        message_id=1,bot=NS(),answer=AsyncMock())
+    handler=AsyncMock(return_value='handled')
+    await db.fly_settings.update_one({'_id':-100222},{'$set':{'enabled':True}},upsert=True)
+    with patch('src.bot.handlers.fly.group_admin_access.allowed',new=AsyncMock(return_value=True)):
+        assert await middleware(handler,event,{})=='handled'
+    event.answer.assert_not_awaited()
+    assert (await db.fly_decisions.find_one({'_id':'-100222:1'}))['status']=='ai_profane_filtered'
