@@ -125,6 +125,7 @@ def game_to_doc(game: Game) -> dict:
         "afk": sorted(game.afk),
         "setup": game.setup,
         "quick": bool(game.quick),
+        "lang": "en" if game.lang == "en" else "ru",
         "check_log": [
             {
                 "cycle": entry.cycle,
@@ -187,6 +188,7 @@ def game_from_doc(doc: dict) -> Game | None:
         game.setup = (int(setup)
                       if isinstance(setup, int) and setup > 0 else None)
         game.quick = bool(doc.get("quick"))
+        game.lang = "en" if str(doc.get("lang") or "") == "en" else "ru"
 
         for raw in doc.get("check_log") or []:
             game.check_log.append(CheckEntry(

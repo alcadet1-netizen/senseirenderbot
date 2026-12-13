@@ -190,6 +190,148 @@ ROLE_SPECS: dict[Role, RoleSpec] = {
     ),
 }
 
+# Английские версии спек (та же структура полей). Отсутствующее поле
+# означает «перевода нет» — берём русское (fallback покрыт тестом).
+ROLE_SPECS_EN: dict[Role, dict[str, str]] = {
+    Role.EMPEROR: {
+        "title": "Emperor", "side": "Town",
+        "summary": "Head of the town with two votes during day voting.",
+        "day": "Has two votes in day voting. If the Shogun picks him as "
+               "the night victim — the Shogun dies together with him.",
+        "win": "Town wins.",
+    },
+    Role.SAMURAI: {
+        "title": "Samurai", "side": "Town",
+        "summary": "Every night protects one player from a night kill.",
+        "night": "Chooses one player and protects them from a night kill. "
+                 "Can protect himself only once per game. Cannot protect "
+                 "the same player two nights in a row — the restriction "
+                 "lifts when 4 or fewer players remain.",
+        "win": "Town wins.",
+    },
+    Role.BONSAI: {
+        "title": "Bonsai", "side": "Town",
+        "summary": "A plain townsperson with no night abilities.",
+        "day": "Takes part in day discussions and voting.",
+        "win": "Town wins.",
+    },
+    Role.ORIGAMI: {
+        "title": "Origami", "side": "Town",
+        "summary": "Every night sends an anonymous message to another player.",
+        "night": "Sends an anonymous message to another player. Players "
+                 "don't repeat and the author stays unknown. The message "
+                 "may contain any information.",
+        "win": "Town wins.",
+    },
+    Role.SENSEI: {
+        "title": "Sensei", "side": "Town",
+        "summary": "Every night checks one player and learns their role.",
+        "night": "Checks one player and learns their exact role that night. "
+                 "A role hidden by the Shadow is not shown.",
+        "win": "Town wins.",
+    },
+    Role.KATANA_MASTER: {
+        "title": "Katana Master", "side": "Neutral",
+        "summary": "Every night kills any player. Wins by surviving to the end.",
+        "night": "Chooses any player and kills them: the Emperor, Shogun, "
+                 "Ronin, Samurai, Shadow, Vassal and others. At night sees "
+                 "the full participant list. If he kills the Emperor — he "
+                 "dies together with him.",
+        "win": "Neutral: wins if he survives until the end of the game.",
+    },
+    Role.MONK: {
+        "title": "Monk", "side": "Town",
+        "summary": "Before voting protects a player: they cannot be voted for.",
+        "day": "Before each day vote chooses one player and grants "
+               "protection: the protected cannot be voted for. Protection "
+               "lasts only for that day. Players don't repeat.",
+        "win": "Town wins.",
+    },
+    Role.KEEPER: {
+        "title": "Keeper", "side": "Town",
+        "summary": "Sensei's helper: sees all his checks.",
+        "night": "Every night receives the list of all Sensei's checks: "
+                 "whom he checked and which roles were found. If the Sensei "
+                 "dies — automatically takes his place, becomes the Sensei "
+                 "and checks players himself.",
+        "win": "Town wins.",
+    },
+    Role.NINJA: {
+        "title": "Ninja", "side": "Town",
+        "summary": "Sees the mafia night vote; his own vote is fake.",
+        "night": "Present at the mafia night vote: sees how the Shogun and "
+                 "ronins vote. His own vote is fake — it goes into the "
+                 "Shogun's counter but doesn't affect the decision.",
+        "win": "Town wins.",
+    },
+    Role.SHOGUN: {
+        "title": "Shogun", "side": "Mafia",
+        "summary": "Head of the mafia, makes the final decision on the "
+                   "night kill.",
+        "night": "Together with the ronins picks the victim and makes the "
+                 "final decision on the night attack. If the Shogun falls — "
+                 "a random Ronin takes his place.",
+        "win": "Mafia wins.",
+    },
+    Role.RONIN: {
+        "title": "Ronin", "side": "Mafia",
+        "summary": "Shogun's helper, proposes victims at night.",
+        "night": "Helps the Shogun: every night proposes a victim. Can "
+                 "carry out special orders of the mafia boss. The final "
+                 "decision is the Shogun's.",
+        "win": "Mafia wins.",
+    },
+    Role.SHADOW: {
+        "title": "Shadow", "side": "Neutral",
+        "summary": "Hides a player's role from checks. Wins by surviving "
+                   "to the end.",
+        "night": "Every night hides the chosen player's role: it is not "
+                 "shown on the Sensei's check. Cannot pick the same player "
+                 "twice.",
+        "win": "Neutral: wins if she survives until the end of the game.",
+    },
+    Role.VASSAL: {
+        "title": "Vassal", "side": "Town",
+        "summary": "Visits players and learns the Shogun if he visits him.",
+        "night": "Every night chooses one villager to visit. Cannot visit "
+                 "the same player again while more than 4 players remain. "
+                 "If the Shogun also visits the chosen player at night — "
+                 "the Vassal learns the Shogun's role and nickname.",
+        "win": "Town wins.",
+    },
+    Role.GEISHA: {
+        "title": "Geisha", "side": "Town",
+        "summary": "Blocks a player's night ability; blocking the Shogun "
+                   "cancels the kill.",
+        "night": "Every night chooses one player and blocks their night "
+                 "ability for that night. Cannot choose the same player two "
+                 "nights in a row. If she chooses the Shogun — the kill "
+                 "doesn't happen.",
+        "win": "Town wins.",
+    },
+    Role.DAIMYO: {
+        "title": "Daimyo", "side": "Town",
+        "summary": "Once per game cancels the result of a day vote.",
+        "day": "Once per game may cancel the result of a day vote. After "
+               "using the ability becomes a plain townsperson.",
+        "win": "Town wins.",
+    },
+}
+
+
+def spec_field(spec: RoleSpec, field: str, lang: str) -> str | None:
+    """Поле спеки на языке партии (EN при наличии, иначе RU)."""
+    if lang == "en":
+        en = ROLE_SPECS_EN.get(spec.role, {}).get(field)
+        if en is not None:
+            return en
+    return getattr(spec, field)
+
+
+def role_title(role: Role, lang: str = "ru") -> str:
+    return spec_field(ROLE_SPECS[role], "title", lang) or ROLE_SPECS[role].title
+
+
 # Минимальное/максимальное число игроков.
 MIN_PLAYERS = 5
 MAX_PLAYERS = 15
@@ -282,30 +424,46 @@ def build_deck(players: int) -> list[Role]:
     return deck
 
 
-def role_card(role: Role) -> str:
-    """Карточка роли для ЛС игрока."""
+def role_card(role: Role, lang: str = "ru") -> str:
+    """Карточка роли для ЛС игрока (язык партии)."""
     spec = ROLE_SPECS[role]
-    lines = [f"{spec.emoji} <b>{spec.title}</b> — {spec.side}"]
-    if spec.night:
-        lines.append(f"{premium('🌙')} Ночь: {spec.night}")
-    if spec.day:
-        lines.append(f"{premium('☀️')} День: {spec.day}")
-    lines.append(f"🏆 {spec.win}")
+    title = spec_field(spec, "title", lang) or spec.title
+    side = spec_field(spec, "side", lang) or spec.side
+    night = spec_field(spec, "night", lang)
+    day = spec_field(spec, "day", lang)
+    win = spec_field(spec, "win", lang) or spec.win
+    night_label = "Ночь:" if lang != "en" else "Night:"
+    day_label = "День:" if lang != "en" else "Day:"
+    lines = [f"{spec.emoji} <b>{title}</b> — {side}"]
+    if spec.night and night:
+        lines.append(f"{premium('🌙')} {night_label} {night}")
+    if spec.day and day:
+        lines.append(f"{premium('☀️')} {day_label} {day}")
+    lines.append(f"🏆 {win}")
     return "\n".join(lines)
 
 
-def roles_catalog() -> str:
+def roles_catalog(lang: str = "ru") -> str:
     """Полный каталог ролей для /sm roles."""
-    groups = (
-        ("👑 Мирный город", Alignment.TOWN),
-        ("🎴 Мафия", Alignment.MAFIA),
-        ("🌑 Особые роли", Alignment.NEUTRAL),
-    )
+    if lang == "en":
+        groups = (
+            ("👑 Town", Alignment.TOWN),
+            ("🎴 Mafia", Alignment.MAFIA),
+            ("🌑 Neutral roles", Alignment.NEUTRAL),
+        )
+    else:
+        groups = (
+            ("👑 Мирный город", Alignment.TOWN),
+            ("🎴 Мафия", Alignment.MAFIA),
+            ("🌑 Особые роли", Alignment.NEUTRAL),
+        )
     out: list[str] = []
     for header, alignment in groups:
         out.append(f"<b>{header}</b>")
         for spec in ROLE_SPECS.values():
             if spec.alignment is alignment:
-                out.append(f"{spec.emoji} <b>{spec.title}</b> — {spec.summary}")
+                title = spec_field(spec, "title", lang) or spec.title
+                summary = spec_field(spec, "summary", lang) or spec.summary
+                out.append(f"{spec.emoji} <b>{title}</b> — {summary}")
         out.append("")
     return "\n".join(out).strip()

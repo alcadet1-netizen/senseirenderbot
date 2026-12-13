@@ -66,8 +66,10 @@ from .roles import (
     build_setup,
     mafia_count_for,
     role_card,
+    role_title,
     roles_catalog,
     setup_mafia_count,
+    spec_field,
 )
 from .serialize import (
     DAY_STAGES,
@@ -79,6 +81,7 @@ __all__ = [
     "Alignment", "MAX_PLAYERS", "MIN_PLAYERS", "MAFIA_ROLES", "NEUTRAL_ROLES",
     "ROLE_SPECS", "SETUP_SIZES", "Role", "RoleSpec", "alignment_of",
     "build_deck", "build_setup", "mafia_count_for", "role_card",
+    "role_title", "spec_field",
     "roles_catalog", "setup_mafia_count",
     "CheckEntry", "Death", "Game", "GameEvent", "NightKind", "NightResult",
     "NIGHT_KIND_BY_ROLE", "REQUIRED_NIGHT_ROLES",
