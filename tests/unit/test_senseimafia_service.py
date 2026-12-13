@@ -455,7 +455,8 @@ async def test_lobby_visuals_progress_bar_and_leave_button():
         assert "Организатор" in text
         plain = text.replace("<b>", "").replace("</b>", "")
         assert "2/15" in plain
-        labels = [b.text for row in service._join_kb(CHAT).inline_keyboard
+        labels = [b.text for row in service._join_kb(
+            service.get_game(CHAT)).inline_keyboard
                   for b in row]
         assert any("Вступить" in t for t in labels)
         assert any("Покинуть" in t for t in labels)
@@ -916,7 +917,11 @@ def test_resolve_sm_args_custom_minutes():
         action, minutes, error, _q = resolve_sm_args(bad)
         assert (action, minutes) == ("", None) and error
     action, minutes, error, _q = resolve_sm_args(["start", "abc"])
-    assert (action, minutes) == ("", None) and "минут" in error
+    # Ошибка парсинга — ключ i18n; рендерится на языке вызывающего.
+    assert (action, minutes) == ("", None) and error == "cmd_duration_bad"
+    from src.domain.senseimafia.i18n import t
+    assert "минут" in t("ru", error)
+    assert "minutes" in t("en", error)
 
 
 # --------------------------------------------------------------------------

@@ -15,10 +15,24 @@ from aiogram.types import CallbackQuery, Message
 from src.core.config import settings
 from src.core.container import Container
 from src.domain import senseimafia as sm
+from src.domain.senseimafia.i18n import (
+    DEFAULT_LANG,
+    normalize_lang,
+    t,
+)
 from src.services.senseimafia_service import help_text, rules_text
 
 logger = logging.getLogger(__name__)
 router = Router(name="senseimafia")
+
+
+def _lang_for(service, chat_id: int, user) -> str:
+    """Язык ответа: язык партии в чате → язык клиента Telegram → ru."""
+    game = service.get_game(chat_id)
+    if game is not None:
+        return game.lang
+    code = getattr(user, "language_code", None)
+    return normalize_lang(code) if code else DEFAULT_LANG
 
 # Русские алиасы подкоманд /sm.
 ALIASES = {
@@ -38,6 +52,7 @@ ALIASES = {
     "quick": "quick", "быстро": "quick", "быстрый": "quick",
     "cancel": "cancel",
     "kick": "kick", "кик": "kick", "исключить": "kick",
+    "lang": "lang", "язык": "lang", "language": "lang",
 }
 
 
@@ -60,20 +75,15 @@ def resolve_sm_args(args: list[str]
         action, minutes = "start", int(raw)
     if action == "start" and len(args) > 1:
         # Все хвостовые токены: /sm start 10 quick, /sm 10 quick, …
-        for token in (t.lower() for t in args[1:]):
+        for token in (a.lower() for a in args[1:]):
             if token in QUICK_TOKENS:
                 quick = True
             elif token.isdigit():
                 minutes = int(token)
             else:
-                return "", None, (
-                    "Длительность набора — целое число минут от 1 до 60 "
-                    "или quick.\nНапример: /sm start 10, /sm start quick "
-                    "или /sm 10."), False
+                return "", None, "cmd_duration_bad", False
     if minutes is not None and not 1 <= minutes <= 60:
-        return "", None, (
-            "Длительность набора — от 1 до 60 минут.\n"
-            "Например: /sm 10 — набор на 10 минут."), False
+        return "", None, "cmd_duration_range", False
     return action, minutes, None, quick
 
 
@@ -138,20 +148,21 @@ async def cmd_sm(message: Message, command: CommandObject,
     user = message.from_user
     if user is None:
         return
+    lang = _lang_for(service, message.chat.id, user)
 
     if parse_error:
-        await message.answer(parse_error)
+        await message.answer(t(lang, parse_error))
         return
 
     if raw and not action:
         await message.answer(
-            f"Неизвестная подкоманда: <b>{raw}</b>\n\n" + help_text()
+            t(lang, "unknown_sub", cmd=raw) + "\n\n" + help_text(lang)
         )
         return
 
     if action == "":
         # Без аргументов — справка; в чате заодно показываем статус игры.
-        text = help_text()
+        text = help_text(lang)
         game = service.get_game(message.chat.id)
         if in_group and game is not None:
             text += "\n\n" + service.status_text(message.chat.id)
@@ -159,14 +170,14 @@ async def cmd_sm(message: Message, command: CommandObject,
         return
 
     if action == "help":
-        await message.answer(help_text())
+        await message.answer(help_text(lang))
         return
     if action == "roles":
         from src.domain.senseimafia import roles_catalog
-        await message.answer(roles_catalog())
+        await message.answer(roles_catalog(lang))
         return
     if action == "rules":
-        await message.answer(rules_text())
+        await message.answer(rules_text(lang))
         return
     if action == "top":
         await message.answer(await service.top_text())
@@ -185,6 +196,20 @@ async def cmd_sm(message: Message, command: CommandObject,
         await message.answer(reply)
         return
 
+    # Язык интерфейса партии: /sm lang [ru|en] (организатор).
+    if action == "lang":
+        if not in_group:
+            await message.answer(t(lang, "lang_usage"))
+            return
+        want = args[1].lower() if len(args) > 1 else ""
+        if want not in ("ru", "en"):
+            await message.answer(t(lang, "lang_bad") + "\n"
+                                 + t(lang, "lang_usage"))
+            return
+        await message.answer(
+            await service.set_lang(bot, message.chat.id, user.id, want))
+        return
+
     # Личная статистика — из любого чата (один find_one по _id).
     if action == "stats":
         await message.answer(await service.my_stats_text(user.id))
@@ -192,11 +217,7 @@ async def cmd_sm(message: Message, command: CommandObject,
 
     # Игровые подкоманды работают только в группе.
     if not in_group:
-        await message.answer(
-            "Эта команда работает в игровом чате. Здесь доступны: "
-            "/sm roles, /sm rules, /sm top, /sm me, /sm status, "
-            "/sm stats."
-        )
+        await message.answer(t(lang, "dm_only"))
         return
 
     chat_id = message.chat.id
@@ -209,8 +230,7 @@ async def cmd_sm(message: Message, command: CommandObject,
                 reply = await service.set_setup(bot, chat_id,
                                                 int(args[1]))
             else:
-                reply = ("Укажите размер стола: /sm setup 6 "
-                         "(или /sm setup off).")
+                reply = t(lang, "setup_size_hint")
         else:
             reply = service.setup_text(chat_id)
     elif action == "quick":
@@ -220,7 +240,7 @@ async def cmd_sm(message: Message, command: CommandObject,
         reply = await service.cancel_request(bot, chat_id, user.id)
     elif action == "kick":
         if len(args) < 2:
-            reply = "Укажите игрока: /sm kick @username"
+            reply = t(lang, "kick_usage")
         else:
             reply = await service.kick(bot, chat_id, user.id, args[1])
     elif action == "start":
@@ -229,7 +249,8 @@ async def cmd_sm(message: Message, command: CommandObject,
             await service.set_quick(bot, chat_id, True)
         reply = await service.open_lobby(
             bot, chat_id, user.id, user.full_name, user.username,
-            join_seconds=(minutes * 60.0) if minutes else None)
+            join_seconds=(minutes * 60.0) if minutes else None,
+            lang=normalize_lang(user.language_code))
     elif action == "join":
         reply = await service.join(
             bot, chat_id, user.id, user.full_name, user.username)
@@ -240,15 +261,15 @@ async def cmd_sm(message: Message, command: CommandObject,
     elif action == "stop":
         game = service.get_game(chat_id)
         if game is None:
-            reply = "Активной игры нет."
+            reply = t(lang, "stop_none")
         elif user.id == game.started_by or await _is_chat_admin(
                 bot, chat_id, user.id):
             reply = await service.stop(bot, chat_id)
         else:
-            reply = "Остановить игру может организатор или админ чата."
+            reply = t(lang, "stop_org")
     else:
         reply = (
-            f"Неизвестная подкоманда: <b>{raw}</b>\n\n" + help_text()
+            t(lang, "unknown_sub", cmd=raw) + "\n\n" + help_text(lang)
         )
     await message.answer(reply)
 
@@ -302,17 +323,20 @@ async def sm_callback(cb: CallbackQuery, container: Container,
     if code == "e":
         # Кнопка «🔁 Новая партия» на финальном сообщении.
         if cb.message is None or cb.message.chat.id != chat_id:
-            await cb.answer("Игра уже не идёт.", show_alert=True)
+            await cb.answer(t(_lang_for(service, chat_id, user),
+                              "cb_game_over"), show_alert=True)
             return
         reply = await service.restart_lobby(
-            bot, chat_id, user.id, user.full_name, user.username)
+            bot, chat_id, user.id, user.full_name, user.username,
+            lang=normalize_lang(user.language_code))
         await cb.answer(reply[:190], show_alert=True)
         return
 
     if code == "j":
         # Кнопка «вступить» — только в сообщении набора.
         if cb.message is None or cb.message.chat.id != chat_id:
-            await cb.answer("Игра уже не идёт.", show_alert=True)
+            await cb.answer(t(_lang_for(service, chat_id, user),
+                              "cb_game_over"), show_alert=True)
             return
         try:
             reply = await service.join(
@@ -321,8 +345,8 @@ async def sm_callback(cb: CallbackQuery, container: Container,
             # Любая ошибка входа обязана быть видной, а не «тихим» кручением.
             logger.exception("senseimafia: join failed user=%s chat=%s",
                              user.id, chat_id)
-            await cb.answer("Ошибка входа — попробуйте ещё раз.",
-                            show_alert=True)
+            await cb.answer(t(_lang_for(service, chat_id, user),
+                              "join_error"), show_alert=True)
             return
         # Ответ алертом: вход в игру должен подтверждаться однозначно.
         await cb.answer(reply[:190], show_alert=True)
@@ -335,7 +359,8 @@ async def sm_callback(cb: CallbackQuery, container: Container,
         )
     except Exception:
         logger.exception("senseimafia: callback failed data=%s", cb.data)
-        await cb.answer("Ошибка обработки.", show_alert=True)
+        await cb.answer(t(_lang_for(service, chat_id, user),
+                          "error_generic"), show_alert=True)
         return
     if reply:
         await cb.answer(reply[:190])

@@ -188,3 +188,4 @@ class Game:
     # Пресет состава (/sm setup N) и быстрый режим (/sm quick) — в снимок.
     setup: int | None = None
     quick: bool = False
+    lang: str = "ru"        # язык партии: ru | en (/sm lang)

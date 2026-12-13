@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import random
 
+from .i18n import t
 from .models import (
     NIGHT_KIND_BY_ROLE,
     REQUIRED_NIGHT_ROLES,
@@ -40,6 +41,7 @@ from .roles import (
     alignment_of,
     build_deck,
     build_setup,
+    spec_field,
 )
 
 __all__ = [
@@ -52,15 +54,6 @@ __all__ = [
     "check_winner", "ninja_view", "shogun_tally", "roster_text",
     "player_by_user", "player_by_seat", "alive_players", "alive_mafia",
 ]
-
-CAUSE_TEXT = {
-    "shogun": "убит по решению Сёгуна",
-    "katana": "сражён Мастером катаны",
-    "retaliation": "погиб вместе с Императором",
-    "lynch": "казнён по решению города",
-    "duel": "погиб в столкновении",
-}
-
 
 # ---------------------------------------------------------------------------
 # Базовые доступы
@@ -96,29 +89,30 @@ def alive_mafia(game: Game) -> list[Player]:
 # Набор и раздача
 # ---------------------------------------------------------------------------
 
-def add_player(game: Game, user_id: int, name: str, username: str | None) -> tuple[bool, str]:
+def add_player(game: Game, user_id: int, name: str, username: str | None,
+               lang: str = "ru") -> tuple[bool, str]:
     if game.phase is not Phase.LOBBY:
-        return False, "Набор игроков уже закрыт."
+        return False, t(lang, "add_not_lobby")
     if player_by_user(game, user_id) is not None:
-        return False, "Вы уже в игре."
+        return False, t(lang, "add_already")
     if len(game.players) >= MAX_PLAYERS:
-        return False, f"Стол заполнен ({MAX_PLAYERS} игроков)."
+        return False, t(lang, "add_full", mx=MAX_PLAYERS)
     seat = (max((p.seat for p in game.players), default=0)) + 1
     game.players.append(Player(user_id=user_id, name=name, username=username, seat=seat))
-    return True, f"Вы присоединились. Ваш номер за столом — #{seat}."
+    return True, t(lang, "add_ok", seat=seat)
 
 
-def remove_player(game: Game, user_id: int) -> tuple[bool, str]:
+def remove_player(game: Game, user_id: int, lang: str = "ru") -> tuple[bool, str]:
     if game.phase is not Phase.LOBBY:
-        return False, "Выйти можно только во время набора."
+        return False, t(lang, "remove_not_lobby")
     player = player_by_user(game, user_id)
     if player is None:
-        return False, "Вы не участвуете в наборе."
+        return False, t(lang, "remove_not_in")
     game.players.remove(player)
     # Перенумерация, чтобы номера шли подряд.
     for idx, p in enumerate(game.players, start=1):
         p.seat = idx
-    return True, "Вы вышли из набора."
+    return True, t(lang, "remove_ok")
 
 
 def assign_roles(game: Game, roles: list[Role], rng: random.Random | None = None) -> None:
@@ -185,78 +179,78 @@ def submit_night(
 ) -> tuple[bool, str]:
     """Проверить и записать ночное действие. Повторная отправка заменяет прежнюю."""
     if game.phase is not Phase.NIGHT:
-        return False, "Сейчас не ночь."
+        return False, t(game.lang, "cb_not_night")
     actor = player_by_user(game, user_id)
     if actor is None or not actor.alive:
-        return False, "Вы не участвуете в игре."
+        return False, t(game.lang, "night_not_in_game")
     expected = _kind_of(actor)
     if expected is None:
-        return False, "У вашей роли нет ночного действия."
+        return False, t(game.lang, "night_no_action")
     if expected is not kind:
-        return False, "Недоступное действие для вашей роли."
+        return False, t(game.lang, "night_kind_forbidden")
 
     alive_n = len(alive_players(game))
 
     if kind is NightKind.NINJA:
         if target == 0:
             game.night[user_id] = NightAction(actor_id=user_id, kind=kind, target=0)
-            return True, "Голос снят — вы наблюдаете."
+            return True, t(game.lang, "night_vote_removed")
         if target is None:
-            return False, "Укажите игрока."
+            return False, t(game.lang, "night_pick_player")
     else:
         if target is None or target <= 0:
-            return False, "Укажите игрока."
+            return False, t(game.lang, "night_pick_player")
     target_player = player_by_seat(game, target) if target else None
     if kind is not NightKind.NINJA or target:
         if target_player is None or not target_player.alive:
-            return False, "Этого игрока нельзя выбрать."
+            return False, t(game.lang, "cb_bad_target")
 
     # --- ограничения конкретных ролей ---
     if kind is NightKind.PROTECT:
         if target == actor.seat:
             if actor.self_protect_used:
-                return False, "Самозащита уже использована в этой игре."
+                return False, t(game.lang, "night_samurai_self")
         if target == actor.samurai_last and alive_n > 4:
-            return False, "Этого игрока нельзя защищать две ночи подряд (до 4 игроков)."
+            return False, t(game.lang, "night_samurai_repeat")
 
     elif kind is NightKind.BLOCK:
         if target == actor.geisha_last:
-            return False, "Этого игрока нельзя блокировать две ночи подряд."
+            return False, t(game.lang, "night_geisha_repeat")
 
     elif kind is NightKind.HIDE:
         if target in actor.shadow_used:
-            return False, "Этого игрока уже скрывала Тень."
+            return False, t(game.lang, "night_shadow_repeat")
 
     elif kind is NightKind.VISIT:
         if target in actor.vassal_visited and alive_n > 4:
-            return False, "Нельзя навещать одного игрока дважды, пока живо больше 4."
+            return False, t(game.lang, "night_vassal_repeat")
 
     elif kind is NightKind.ORIGAMI:
         if target == actor.seat:
-            return False, "Письмо нужно отправить другому игроку."
+            return False, t(game.lang, "night_ronin_self")
         if target in actor.origami_sent:
-            return False, "Этот игрок уже получал анонимное письмо."
+            return False, t(game.lang, "cb_already_sent")
         clean = (text or "").strip()
         if not clean:
-            return False, "Пришлите текст анонимного сообщения."
+            return False, t(game.lang, "origami_need_text")
         if len(clean) > 400:
-            return False, "Сообщение слишком длинное (максимум 400 символов)."
+            return False, t(game.lang, "origami_too_long")
         game.night[user_id] = NightAction(
             actor_id=user_id, kind=kind, target=target, text=clean)
-        return True, "Анонимное сообщение принято."
+        return True, t(game.lang, "origami_ok")
 
     if kind is NightKind.RONIN:
         game.ronin_proposals[user_id] = target
         game.night[user_id] = NightAction(actor_id=user_id, kind=kind, target=target)
-        return True, "Предложение жертвы принято."
+        return True, t(game.lang, "ronin_ok")
 
     if kind is NightKind.NINJA:
         game.ninja_fake = target
         game.night[user_id] = NightAction(actor_id=user_id, kind=kind, target=target)
-        return True, "Ваш фальшивый голос учтён."
+        return True, t(game.lang, "ninja_ok")
 
     game.night[user_id] = NightAction(actor_id=user_id, kind=kind, target=target)
-    return True, "Действие принято."
+    return True, t(game.lang, "night_ok")
 
 
 # ---------------------------------------------------------------------------
@@ -288,7 +282,8 @@ def shogun_tally(game: Game) -> list[str]:
     for seat, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
         p = player_by_seat(game, seat)
         if p:
-            lines.append(f"  за #{seat} {p.label} — {cnt}")
+            lines.append(t(game.lang, "tally_for", seat=seat,
+                           name=p.label, n=cnt))
     return lines
 
 
@@ -301,9 +296,10 @@ def ninja_view(game: Game) -> list[str]:
         if action and action.kind is NightKind.MAFIA and action.target:
             tp = player_by_seat(game, action.target)
             if tp:
-                lines.append(f"Сёгун голосует за #{tp.seat} {tp.label}")
+                lines.append(t(game.lang, "ninja_shogun_votes",
+                               seat=tp.seat, name=tp.label))
     if not lines:
-        lines.append("Пока нет голосов.")
+        lines.append(t(game.lang, "ninja_no_votes"))
     return lines
 
 
@@ -371,9 +367,11 @@ def resolve_night(game: Game, rng: random.Random | None = None) -> NightResult:
             target = player_by_seat(game, ca.target)
             if target is not None:
                 if ca.target in game.hidden_seats:
-                    shown = "скрыто Тенью 🌑"
+                    shown = t(game.lang, "check_hidden")
                 else:
-                    shown = f"{ROLE_SPECS[target.role].title} {ROLE_SPECS[target.role].emoji}"
+                    _spec = ROLE_SPECS[target.role]
+                    shown = (f"{spec_field(_spec, 'title', game.lang) or _spec.title} "
+                             f"{_spec.emoji}")
                 entry = CheckEntry(
                     cycle=game.cycle, checker_id=sensei.user_id,
                     checker_name=sensei.name, target_seat=target.seat,
@@ -426,7 +424,9 @@ def resolve_night(game: Game, rng: random.Random | None = None) -> NightResult:
                 result.events.append(GameEvent(
                     kind="vassal_intel", user_id=vassal.user_id,
                     payload={"shogun": shogun.label, "seat": shogun.seat,
-                             "role": ROLE_SPECS[Role.SHOGUN].title,
+                             "role": (spec_field(ROLE_SPECS[Role.SHOGUN],
+                                                 "title", game.lang)
+                                      or ROLE_SPECS[Role.SHOGUN].title),
                              "emoji": ROLE_SPECS[Role.SHOGUN].emoji},
                 ))
 
@@ -586,20 +586,20 @@ def monk_candidates(game: Game) -> list[Player]:
 
 def submit_monk(game: Game, user_id: int, seat: int) -> tuple[bool, str]:
     if game.phase is not Phase.DAY:
-        return False, "Защита Монаха действует только днём."
+        return False, t(game.lang, "monk_not_day")
     monk = player_by_user(game, user_id)
     if monk is None or not monk.alive or monk.role is not Role.MONK:
-        return False, "Это действие доступно только Монаху."
+        return False, t(game.lang, "monk_only")
     if game.monk_protected is not None:
-        return False, "Защита на этот день уже выбрана."
+        return False, t(game.lang, "monk_already")
     target = player_by_seat(game, seat)
     if target is None or not target.alive:
-        return False, "Этого игрока нельзя выбрать."
+        return False, t(game.lang, "cb_bad_target")
     if seat in monk.monk_used:
-        return False, "Этот игрок уже был под защитой Монаха в этой игре."
+        return False, t(game.lang, "monk_repeat")
     monk.monk_used.add(seat)
     game.monk_protected = seat
-    return True, f"Игрок #{seat} {target.label} под защитой на этот день."
+    return True, t(game.lang, "monk_protected_fmt", seat=seat, name=target.label)
 
 
 def vote_candidates(game: Game) -> list[Player]:
@@ -612,20 +612,20 @@ def vote_candidates(game: Game) -> list[Player]:
 
 def cast_vote(game: Game, voter_id: int, seat: int) -> tuple[bool, str]:
     if game.phase is not Phase.DAY:
-        return False, "Сейчас не дневное голосование."
+        return False, t(game.lang, "vote_not_active")
     voter = player_by_user(game, voter_id)
     if voter is None or not voter.alive:
-        return False, "Голосовать могут только живые игроки."
+        return False, t(game.lang, "vote_only_alive")
     if seat == 0:
         game.votes[voter_id] = 0
-        return True, "Вы воздержались."
+        return True, t(game.lang, "vote_abstained")
     target = player_by_seat(game, seat)
     if target is None or not target.alive:
-        return False, "Этого игрока нельзя выбрать."
+        return False, t(game.lang, "cb_bad_target")
     if seat == game.monk_protected:
-        return False, "Игрок под защитой Монаха — голоса не принимаются."
+        return False, t(game.lang, "vote_monk_protected")
     game.votes[voter_id] = seat
-    return True, f"Ваш голос — за #{seat} {target.label}."
+    return True, t(game.lang, "vote_recorded", seat=seat, name=target.label)
 
 
 def tally_votes(game: Game) -> TallyResult:
@@ -666,15 +666,15 @@ def apply_veto(game: Game, user_id: int) -> tuple[bool, str]:
     """Даймё отменяет голосование и становится обычным жителем."""
     player = player_by_user(game, user_id)
     if player is None or not player.alive:
-        return False, "Способность недоступна."
+        return False, t(game.lang, "veto_unavailable")
     if player.role is not Role.DAIMYO:
-        return False, "Вето есть только у Даймё."
+        return False, t(game.lang, "veto_only_daimyo")
     if player.veto_used:
-        return False, "Вето уже использовано."
+        return False, t(game.lang, "veto_used")
     player.veto_used = True
     player.role = Role.BONSAI  # после вето — обычный мирный житель
     game.votes.clear()
-    return True, "Голосование отменено. Даймё стал обычным мирным жителем."
+    return True, t(game.lang, "veto_applied")
 
 
 # ---------------------------------------------------------------------------
@@ -710,21 +710,23 @@ def check_winner(game: Game) -> WinnerInfo | None:
 
 def roster_text(game: Game) -> str:
     """Итоговая роспись ролей для финального сообщения."""
+    lang = game.lang
     lines = []
     for p in game.players:
         role = p.original_role or p.role
         if role is None:
             continue
         spec = ROLE_SPECS[role]
-        status = "жив" if p.alive else "погиб"
+        title = spec_field(spec, "title", lang) or spec.title
+        status = t(lang, "roster_alive" if p.alive else "roster_dead")
         note = ""
         if p.original_role is Role.RONIN and p.role is Role.SHOGUN:
-            note = " — стал Сёгуном после гибели предыдущего"
+            note = t(lang, "roster_note_shogun")
         elif p.original_role is Role.KEEPER and p.role is Role.SENSEI:
-            note = " — занял место Сенсея"
+            note = t(lang, "roster_note_keeper")
         elif p.original_role is Role.DAIMYO and p.veto_used:
-            note = " — использовал вето"
+            note = t(lang, "roster_note_veto")
         lines.append(
-            f"  #{p.seat} {p.mention()} — {spec.emoji} {spec.title} ({status}){note}"
+            f"  #{p.seat} {p.mention()} — {spec.emoji} {title} ({status}){note}"
         )
     return "\n".join(lines)
