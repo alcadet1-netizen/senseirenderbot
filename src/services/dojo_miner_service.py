@@ -347,6 +347,11 @@ class DojoMinerService:
             base_rate = profile['base_rate']
             finish_at = now + CYCLE_SECONDS
             boost_until = float(user.get('dojo_boost_until', 0) or 0)
+            if str(user.get('dojo_boost_cycle') or '') == 'upcoming':
+                # A pre-paid boost is re-anchored to this start; use the very
+                # value the users update below writes, so the cycle amount and
+                # the timer agree instead of burning the idle player's hour.
+                boost_until = now + SPEED_BOOST_SECONDS
             boost_bonus = _boost_bonus(base_rate, now, min(boost_until, finish_at))
             version = int((doc or {}).get('version', 0))
             session = {
@@ -379,10 +384,13 @@ class DojoMinerService:
                 except Exception:
                     raise GameError('Майнер уже запущен. Обнови экран.')
             # A boost bought between cycles belongs to this cycle.  Mark it now
-            # so the same cycle cannot buy a second one.
+            # so the same cycle cannot buy a second one, and re-anchor its hour
+            # to this start: an idle player must not burn the paid timer before
+            # the cycle actually begins.
             await self.users.update_one(
                 {'id': user_id, 'dojo_boost_cycle': 'upcoming'},
-                {'$set': {'dojo_boost_cycle': f'c:{int(now * 1000)}'}},
+                {'$set': {'dojo_boost_cycle': f'c:{int(now * 1000)}',
+                          'dojo_boost_until': now + SPEED_BOOST_SECONDS}},
             )
             return await self.state(user_id)
 
@@ -691,12 +699,26 @@ class DojoMinerService:
 
     async def auto_tick(self) -> int:
         """Run one background pass over players with auto-collect enabled."""
-        started = 0
+        player_ids = []
         async for user in self.users.find(
                 {'dojo_auto_collect': True, 'is_banned': {'$ne': True}}, {'id': 1}):
             user_id = user.get('id')
-            if type(user_id) is not int or user_id <= 0:
-                continue
+            if type(user_id) is int and user_id > 0:
+                player_ids.append(user_id)
+        if not player_ids:
+            return 0
+        # Free tier: one cheap read per pass.  An empty SenseiBank cannot pay
+        # any collect, so skip the pass instead of opening one doomed
+        # transaction per player every minute.
+        try:
+            bank = await self.mongo.database.bank.find_one(
+                {'_id': 'single'}, projection={'coins': 1})
+        except Exception:
+            bank = None
+        if bank is not None and float(bank.get('coins') or 0) <= 0:
+            return 0
+        started = 0
+        for user_id in player_ids:
             if await self.auto_step(user_id) in ('started', 'renewed'):
                 started += 1
         return started

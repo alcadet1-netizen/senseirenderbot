@@ -80,3 +80,43 @@ async def test_refund_required_returns_stars_once():
         user_id=7, telegram_payment_charge_id='charge-1')
     service.mark_refunded.assert_awaited_once_with('charge-1')
     assert 'возвращены' in message.answer.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_rejected_receive_refunds_the_player_automatically():
+    service = SimpleNamespace(
+        receive=AsyncMock(side_effect=GameError('Неверный платёж улучшения.')),
+        mark_refunded=AsyncMock())
+    message = paid_message()
+    await successful_payment(
+        message, SimpleNamespace(dojo_upgrade_service=service,
+                                 dojo_miner_service=SimpleNamespace(
+                                     auto_step=AsyncMock())))
+    service.receive.assert_awaited_once()
+    message.bot.refund_star_payment.assert_awaited_once_with(
+        user_id=7, telegram_payment_charge_id='charge-1')
+    service.mark_refunded.assert_awaited_once_with('charge-1')
+    text = message.answer.await_args.args[0]
+    assert 'Stars возвращены' in text
+
+
+@pytest.mark.asyncio
+async def test_rejected_receive_with_failed_refund_points_to_support():
+    from aiogram.exceptions import TelegramAPIError
+    from aiogram.methods import RefundStarPayment
+
+    service = SimpleNamespace(
+        receive=AsyncMock(side_effect=GameError('Счёт улучшения не найден.')),
+        mark_refunded=AsyncMock())
+    message = paid_message()
+    message.bot.refund_star_payment.side_effect = TelegramAPIError(
+        RefundStarPayment(user_id=7, telegram_payment_charge_id='charge-1'),
+        'refuse')
+    await successful_payment(
+        message, SimpleNamespace(dojo_upgrade_service=service,
+                                 dojo_miner_service=SimpleNamespace(
+                                     auto_step=AsyncMock())))
+    message.bot.refund_star_payment.assert_awaited_once()
+    service.mark_refunded.assert_not_awaited()
+    text = message.answer.await_args.args[0]
+    assert '/paysupport' in text and 'Не оплачивай повторно' in text

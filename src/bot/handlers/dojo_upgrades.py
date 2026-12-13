@@ -27,6 +27,29 @@ async def successful_payment(message, container):
     user_id = message.from_user.id
     try:
         receipt = await container.dojo_upgrade_service.receive(user_id, payment)
+    except GameError as exc:
+        # receive() rejects a payment only before any benefit is applied, so
+        # returning the Stars automatically is safe and beats support triage.
+        logger.info('Dojo upgrade receive rejected user=%s charge=%s: %s',
+                    user_id, payment.telegram_payment_charge_id, exc)
+        try:
+            await message.bot.refund_star_payment(
+                user_id=user_id,
+                telegram_payment_charge_id=payment.telegram_payment_charge_id)
+            await container.dojo_upgrade_service.mark_refunded(
+                payment.telegram_payment_charge_id)
+            await message.answer(
+                f'Оплата не прошла ({exc}). Stars возвращены. '
+                'Если не пришли — /paysupport.',
+                parse_mode=None)
+        except TelegramAPIError:
+            logger.error('Dojo upgrade refund after rejection unavailable charge=%s',
+                         payment.telegram_payment_charge_id)
+            await message.answer(
+                'Оплата не обработана и не активирована. Stars вернутся '
+                'автоматически; если не пришли — /paysupport. Не оплачивай повторно.',
+                parse_mode=None)
+        return
     except Exception:
         logger.exception('Dojo upgrade payment requires reconciliation user=%s charge=%s',
                          user_id, payment.telegram_payment_charge_id)
