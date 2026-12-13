@@ -1127,7 +1127,7 @@ class SenseiMafiaService:
             roster = ", ".join(_seat_label(p) for p in sm.alive_players(game))
             lines += [t(lang, "night_full_roster"), roster, ""]
         if player.role in (sm.Role.SHOGUN, sm.Role.RONIN, sm.Role.NINJA):
-            tally = sm.shogun_tally(game)
+            tally = sm.shogun_tally(game, lang)
             if tally:
                 lines += [t(lang, "night_tally_head"), *tally, ""]
             else:
@@ -2194,6 +2194,25 @@ class SenseiMafiaService:
             return t(game.lang, "lang_bad")
         return await self._apply_lang(bot, game, want)
 
+    def lang_status(self, chat_id: int, user_id: int,
+                    user_lang: str | None = None) -> str:
+        """Текущие языки: чата (если партия есть) и личный игрока.
+
+        Для ``/sm lang`` без аргументов — показать, что к чему, вместо
+        ошибки. Работает и из ЛС (партия ищется по игроку).
+        """
+        game = (self._games.get(chat_id)
+                or self.find_user_game(user_id))
+        player = (sm.player_by_user(game, user_id)
+                  if game is not None else None)
+        mine = (player.lang if player is not None
+                else (normalize_lang(user_lang) if user_lang
+                      else DEFAULT_LANG))
+        if game is None:
+            return t(mine, "lang_status_no_game", mine=mine.upper())
+        return t(mine, "lang_status", chat=game.lang.upper(),
+                 mine=mine.upper())
+
     async def set_my_lang(self, bot: Bot, chat_id: int, user_id: int,
                           want: str) -> str:
         """Сменить СВОЙ язык интерфейса (любой игрок, не только орг.).
@@ -2486,11 +2505,15 @@ class SenseiMafiaService:
             return await self.leave(bot, chat_id, user_id)
 
         if code == "y":
-            # Переключение языка партии (только организатор): RU ⇄ EN.
-            if user_id != game.started_by:
-                return t(lang, "lang_only_org")
-            want = "en" if game.lang == "ru" else "ru"
-            return await self._apply_lang(bot, game, want)
+            # 🌐 RU⇄EN: организатор переключает язык чата, любой
+            # игрок — свой личный интерфейс (удобно из набора).
+            if user_id == game.started_by:
+                want = "en" if game.lang == "ru" else "ru"
+                return await self._apply_lang(bot, game, want)
+            if actor is None:
+                return t(lang, "night_not_in_game")
+            want = "en" if actor.lang == "ru" else "ru"
+            return await self.set_my_lang(bot, chat_id, user_id, want)
 
         if code in ("x", "z"):
             # Решение по недобору: продлить (x) / закрыть (z) набор.

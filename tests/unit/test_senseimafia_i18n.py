@@ -216,18 +216,27 @@ async def test_join_kb_has_language_toggle():
 
 
 @pytest.mark.asyncio
-async def test_callback_y_requires_organizer_and_toggles():
+async def test_callback_y_dual_semantics():
+    """🌐: организатор переключает язык чата, игрок — свой интерфейс."""
     from src.domain.senseimafia.i18n import t
 
     svc, bot = await _make_service()
     game = svc.get_game(CHAT)
     assert game.lang == "en"
-    denied = await svc.on_callback(bot, chat_id=CHAT, code="y", arg=0,
-                                   user_id=MEMBER)
-    assert denied == t("en", "lang_only_org") and game.lang == "en"
-    ok = await svc.on_callback(bot, chat_id=CHAT, code="y", arg=0,
-                               user_id=ORG)
-    assert game.lang == "ru" and ok == t("ru", "lang_set")
+    org = next(p for p in game.players if p.user_id == ORG)
+    org.lang = "en"
+    await svc.join(bot, CHAT, MEMBER, "Mike", "mike", lang="ru")
+    member = next(p for p in game.players if p.user_id == MEMBER)
+    # Игрок жмёт 🌐 — меняется ТОЛЬКО его язык, чат нет.
+    msg = await svc.on_callback(bot, chat_id=CHAT, code="y", arg=0,
+                                user_id=MEMBER)
+    assert member.lang == "en" and game.lang == "en"
+    assert msg == t("en", "my_lang_set", name=t("en", "lang_names"))
+    # Организатор жмёт 🌐 — меняется язык чата, личный его — нет.
+    msg = await svc.on_callback(bot, chat_id=CHAT, code="y", arg=0,
+                                user_id=ORG)
+    assert game.lang == "ru" and org.lang == "en"
+    assert msg == t("ru", "lang_set")
 
 
 # --------------------------------------------------------------------------
@@ -466,3 +475,61 @@ async def test_organizer_lang_and_player_lang_are_independent():
     await svc.set_lang(bot, CHAT, ORG, "en")
     assert game.lang == "en"
     assert org.lang == "ru"  # личный остался русским
+
+
+# --------------------------------------------------------------------------
+# Удобство: счётчик на языке игрока, /sm lang без аргументов, статус
+# --------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_tally_in_prompt_uses_player_language():
+    """Счётчик ронинов в подсказке Сёгуна — на ЯЗЫКЕ ИГРОКА, не чата."""
+    svc, bot = await _make_service()
+    game = svc.get_game(CHAT)
+    game.lang = "ru"          # чат — русский
+    game.phase = Phase.NIGHT
+    game.cycle = 1
+    org = next(p for p in game.players if p.user_id == ORG)
+    org.role = Role.SHOGUN
+    org.alive = True
+    org.lang = "en"           # Сёгун — английский
+    # Есть предложение ронина (цель — место #1, оно за столом) —
+    # появляется строка счётчика.
+    game.ronin_proposals[7001] = 1
+    prompt = svc._night_prompt(game, org, remaining=42)
+    assert prompt is not None
+    text = prompt[0]
+    assert "Proposal counter" in text or "for #" in text, text[:200]
+    assert "Счётчик" not in text
+    assert not any(ch in text for ch in "АОУЭИЯаоуэиыя"), text[:200]
+
+
+def test_lang_status_shows_both_languages():
+    from src.services.senseimafia_service import SenseiMafiaService
+
+    service = SenseiMafiaService(None)
+    # Без партии — только личный язык клиента.
+    out = service.lang_status(123, 999, user_lang="en-US")
+    assert "No game" in out and "EN" in out
+    # С партией — оба.
+    from src.domain.senseimafia import engine as E
+    from src.domain.senseimafia.models import Phase, Player
+    game = E.create_game(CHAT, ORG)
+    game.phase = Phase.LOBBY
+    game.lang = "ru"
+    game.players = [Player(user_id=ORG, name="O", username="o",
+                           seat=1, lang="en")]
+    service._games[CHAT] = game
+    out = service.lang_status(CHAT, ORG, user_lang="en")
+    assert "RU" in out and "EN" in out
+    assert "чат" in out.lower() or "Chat" in out or "чат" in out
+    # Организатор видит язык чата ru и свой en.
+    assert "Язык чата: RU" in out or "Chat language: RU" in out
+
+
+@pytest.mark.asyncio
+async def test_help_documents_lang_command():
+    from src.services.senseimafia_service import help_text
+
+    for lang in ("ru", "en"):
+        assert "/sm lang" in help_text(lang), lang
