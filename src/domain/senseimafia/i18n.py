@@ -1186,3 +1186,9 @@ TEXTS.update({
         "en": "Use lang ru or lang en. Example: /sm lang en."},
     "lang_names": {"ru": "русский", "en": "English"},
 })
+
+TEXTS.update({
+    "lang_ended": {
+        "ru": "Игра завершена — язык не меняется.",
+        "en": "The game has ended — the language can't be changed."},
+})
