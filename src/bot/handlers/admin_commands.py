@@ -397,6 +397,29 @@ async def cb_topticket(cb: CallbackQuery, container: Container):
         pass
 
 
+@router.message(Command("doki", "доки"))
+async def cmd_doki(message: Message, container: Container) -> None:
+    """/доки — профиль пользователя: ответьте на его сообщение.
+
+    Админская замена «посмотри профиль этого»: тот же рендер, что
+    /mysensei у самого игрока, но для target из reply.
+    """
+    if not message.reply_to_message or not message.reply_to_message.from_user:
+        await message.answer(
+            f"{Visuals.random_warning_emoji()} Ответьте на сообщение "
+            "пользователя — покажу его профиль, как /mysensei.",
+            parse_mode="HTML")
+        return
+    target = message.reply_to_message.from_user
+    if target.is_bot:
+        await message.answer("Это бот — профиль не показываю.",
+                             parse_mode=None)
+        return
+    # Локальный импорт: user_commands не должен тянуть админский роутер.
+    from src.bot.handlers.user_commands import show_profile
+    await show_profile(message, container, target)
+
+
 @router.message(Command("addcoin"))
 async def cmd_add_coin(message: Message, container: Container):
     """Выдать монеты пользователю."""
