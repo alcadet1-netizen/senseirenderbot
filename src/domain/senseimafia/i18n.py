@@ -1172,10 +1172,13 @@ TEXTS.update({
                       "en": "Processing error."},
     # ——— Выбор языка ———
     "lang_usage": {
-        "ru": "Язык интерфейса: /sm lang ru | /sm lang en — или кнопка "
-              "🌐 в наборе (организатор).",
-        "en": "Interface language: /sm lang ru | /sm lang en — or the "
-              "🌐 button in the lobby (organizer)."},
+        "ru": "Язык: /sm lang ru | /sm lang en — организатор меняет "
+              "язык чата, игрок — свой личный интерфейс; кнопка 🌐 в "
+              "наборе — язык чата (организатор).",
+        "en": "Language: /sm lang ru | /sm lang en — the organizer "
+              "changes the chat language, a player changes their own "
+              "interface; the 🌐 lobby button changes the chat language "
+              "(organizer)."},
     "lang_set": {"ru": "🌐 Язык интерфейса: русский.",
                  "en": "🌐 Interface language: English."},
     "lang_only_org": {
@@ -1191,4 +1194,10 @@ TEXTS.update({
     "lang_ended": {
         "ru": "Игра завершена — язык не меняется.",
         "en": "The game has ended — the language can't be changed."},
+})
+
+TEXTS.update({
+    "my_lang_set": {
+        "ru": "🌐 Ваш интерфейс: {name}.",
+        "en": "🌐 Your interface: {name}."},
 })

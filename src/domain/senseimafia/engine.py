@@ -98,7 +98,8 @@ def add_player(game: Game, user_id: int, name: str, username: str | None,
     if len(game.players) >= MAX_PLAYERS:
         return False, t(lang, "add_full", mx=MAX_PLAYERS)
     seat = (max((p.seat for p in game.players), default=0)) + 1
-    game.players.append(Player(user_id=user_id, name=name, username=username, seat=seat))
+    game.players.append(Player(user_id=user_id, name=name, username=username,
+                               seat=seat, lang=lang))
     return True, t(lang, "add_ok", seat=seat)
 
 
@@ -181,76 +182,77 @@ def submit_night(
     if game.phase is not Phase.NIGHT:
         return False, t(game.lang, "cb_not_night")
     actor = player_by_user(game, user_id)
+    lang = actor.lang
     if actor is None or not actor.alive:
-        return False, t(game.lang, "night_not_in_game")
+        return False, t(lang, "night_not_in_game")
     expected = _kind_of(actor)
     if expected is None:
-        return False, t(game.lang, "night_no_action")
+        return False, t(lang, "night_no_action")
     if expected is not kind:
-        return False, t(game.lang, "night_kind_forbidden")
+        return False, t(lang, "night_kind_forbidden")
 
     alive_n = len(alive_players(game))
 
     if kind is NightKind.NINJA:
         if target == 0:
             game.night[user_id] = NightAction(actor_id=user_id, kind=kind, target=0)
-            return True, t(game.lang, "night_vote_removed")
+            return True, t(lang, "night_vote_removed")
         if target is None:
-            return False, t(game.lang, "night_pick_player")
+            return False, t(lang, "night_pick_player")
     else:
         if target is None or target <= 0:
-            return False, t(game.lang, "night_pick_player")
+            return False, t(lang, "night_pick_player")
     target_player = player_by_seat(game, target) if target else None
     if kind is not NightKind.NINJA or target:
         if target_player is None or not target_player.alive:
-            return False, t(game.lang, "cb_bad_target")
+            return False, t(lang, "cb_bad_target")
 
     # --- ограничения конкретных ролей ---
     if kind is NightKind.PROTECT:
         if target == actor.seat:
             if actor.self_protect_used:
-                return False, t(game.lang, "night_samurai_self")
+                return False, t(lang, "night_samurai_self")
         if target == actor.samurai_last and alive_n > 4:
-            return False, t(game.lang, "night_samurai_repeat")
+            return False, t(lang, "night_samurai_repeat")
 
     elif kind is NightKind.BLOCK:
         if target == actor.geisha_last:
-            return False, t(game.lang, "night_geisha_repeat")
+            return False, t(lang, "night_geisha_repeat")
 
     elif kind is NightKind.HIDE:
         if target in actor.shadow_used:
-            return False, t(game.lang, "night_shadow_repeat")
+            return False, t(lang, "night_shadow_repeat")
 
     elif kind is NightKind.VISIT:
         if target in actor.vassal_visited and alive_n > 4:
-            return False, t(game.lang, "night_vassal_repeat")
+            return False, t(lang, "night_vassal_repeat")
 
     elif kind is NightKind.ORIGAMI:
         if target == actor.seat:
-            return False, t(game.lang, "night_ronin_self")
+            return False, t(lang, "night_ronin_self")
         if target in actor.origami_sent:
-            return False, t(game.lang, "cb_already_sent")
+            return False, t(lang, "cb_already_sent")
         clean = (text or "").strip()
         if not clean:
-            return False, t(game.lang, "origami_need_text")
+            return False, t(lang, "origami_need_text")
         if len(clean) > 400:
-            return False, t(game.lang, "origami_too_long")
+            return False, t(lang, "origami_too_long")
         game.night[user_id] = NightAction(
             actor_id=user_id, kind=kind, target=target, text=clean)
-        return True, t(game.lang, "origami_ok")
+        return True, t(lang, "origami_ok")
 
     if kind is NightKind.RONIN:
         game.ronin_proposals[user_id] = target
         game.night[user_id] = NightAction(actor_id=user_id, kind=kind, target=target)
-        return True, t(game.lang, "ronin_ok")
+        return True, t(lang, "ronin_ok")
 
     if kind is NightKind.NINJA:
         game.ninja_fake = target
         game.night[user_id] = NightAction(actor_id=user_id, kind=kind, target=target)
-        return True, t(game.lang, "ninja_ok")
+        return True, t(lang, "ninja_ok")
 
     game.night[user_id] = NightAction(actor_id=user_id, kind=kind, target=target)
-    return True, t(game.lang, "night_ok")
+    return True, t(lang, "night_ok")
 
 
 # ---------------------------------------------------------------------------
@@ -267,12 +269,14 @@ def _actor_action(game: Game, role: Role, blocked: set[int]) -> tuple[Player, Ni
     return None
 
 
-def shogun_tally(game: Game) -> list[str]:
+def shogun_tally(game: Game, lang: str | None = None) -> list[str]:
     """Счётчик для Сёгуна: предложения ронинов + фальшивый голос Ниндзя.
 
     Фальшивый голос Ниндзы виден в этом счёте, но не участвует в
     ``_fallback_mafia_target`` — на решение он не влияет.
+    ``lang`` — язык зрителя (Сёгун/Ниндзя видят счётчик по-своему).
     """
+    lang = lang or game.lang
     counts: dict[int, int] = {}
     for seat in game.ronin_proposals.values():
         counts[seat] = counts.get(seat, 0) + 1
@@ -282,24 +286,27 @@ def shogun_tally(game: Game) -> list[str]:
     for seat, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
         p = player_by_seat(game, seat)
         if p:
-            lines.append(t(game.lang, "tally_for", seat=seat,
+            lines.append(t(lang, "tally_for", seat=seat,
                            name=p.label, n=cnt))
     return lines
 
 
 def ninja_view(game: Game) -> list[str]:
     """Строки для Ниндзи: счётчик мафии + как голосует Сёгун."""
-    lines = shogun_tally(game)
+    ninja = next((p for p in alive_players(game)
+                  if p.role is Role.NINJA), None)
+    lang = ninja.lang if ninja is not None else game.lang
+    lines = shogun_tally(game, lang)
     shogun = next((p for p in alive_players(game) if p.role is Role.SHOGUN), None)
     if shogun is not None:
         action = game.night.get(shogun.user_id)
         if action and action.kind is NightKind.MAFIA and action.target:
             tp = player_by_seat(game, action.target)
             if tp:
-                lines.append(t(game.lang, "ninja_shogun_votes",
+                lines.append(t(lang, "ninja_shogun_votes",
                                seat=tp.seat, name=tp.label))
     if not lines:
-        lines.append(t(game.lang, "ninja_no_votes"))
+        lines.append(t(lang, "ninja_no_votes"))
     return lines
 
 
@@ -367,10 +374,10 @@ def resolve_night(game: Game, rng: random.Random | None = None) -> NightResult:
             target = player_by_seat(game, ca.target)
             if target is not None:
                 if ca.target in game.hidden_seats:
-                    shown = t(game.lang, "check_hidden")
+                    shown = t(sensei.lang, "check_hidden")
                 else:
                     _spec = ROLE_SPECS[target.role]
-                    shown = (f"{spec_field(_spec, 'title', game.lang) or _spec.title} "
+                    shown = (f"{spec_field(_spec, 'title', sensei.lang) or _spec.title} "
                              f"{_spec.emoji}")
                 entry = CheckEntry(
                     cycle=game.cycle, checker_id=sensei.user_id,
@@ -425,7 +432,7 @@ def resolve_night(game: Game, rng: random.Random | None = None) -> NightResult:
                     kind="vassal_intel", user_id=vassal.user_id,
                     payload={"shogun": shogun.label, "seat": shogun.seat,
                              "role": (spec_field(ROLE_SPECS[Role.SHOGUN],
-                                                 "title", game.lang)
+                                                 "title", vassal.lang)
                                       or ROLE_SPECS[Role.SHOGUN].title),
                              "emoji": ROLE_SPECS[Role.SHOGUN].emoji},
                 ))
@@ -588,18 +595,19 @@ def submit_monk(game: Game, user_id: int, seat: int) -> tuple[bool, str]:
     if game.phase is not Phase.DAY:
         return False, t(game.lang, "monk_not_day")
     monk = player_by_user(game, user_id)
+    lang = monk.lang
     if monk is None or not monk.alive or monk.role is not Role.MONK:
-        return False, t(game.lang, "monk_only")
+        return False, t(lang, "monk_only")
     if game.monk_protected is not None:
-        return False, t(game.lang, "monk_already")
+        return False, t(lang, "monk_already")
     target = player_by_seat(game, seat)
     if target is None or not target.alive:
-        return False, t(game.lang, "cb_bad_target")
+        return False, t(lang, "cb_bad_target")
     if seat in monk.monk_used:
-        return False, t(game.lang, "monk_repeat")
+        return False, t(lang, "monk_repeat")
     monk.monk_used.add(seat)
     game.monk_protected = seat
-    return True, t(game.lang, "monk_protected_fmt", seat=seat, name=target.label)
+    return True, t(lang, "monk_protected_fmt", seat=seat, name=target.label)
 
 
 def vote_candidates(game: Game) -> list[Player]:
@@ -614,18 +622,19 @@ def cast_vote(game: Game, voter_id: int, seat: int) -> tuple[bool, str]:
     if game.phase is not Phase.DAY:
         return False, t(game.lang, "vote_not_active")
     voter = player_by_user(game, voter_id)
+    lang = voter.lang
     if voter is None or not voter.alive:
-        return False, t(game.lang, "vote_only_alive")
+        return False, t(lang, "vote_only_alive")
     if seat == 0:
         game.votes[voter_id] = 0
-        return True, t(game.lang, "vote_abstained")
+        return True, t(lang, "vote_abstained")
     target = player_by_seat(game, seat)
     if target is None or not target.alive:
-        return False, t(game.lang, "cb_bad_target")
+        return False, t(lang, "cb_bad_target")
     if seat == game.monk_protected:
-        return False, t(game.lang, "vote_monk_protected")
+        return False, t(lang, "vote_monk_protected")
     game.votes[voter_id] = seat
-    return True, t(game.lang, "vote_recorded", seat=seat, name=target.label)
+    return True, t(lang, "vote_recorded", seat=seat, name=target.label)
 
 
 def tally_votes(game: Game) -> TallyResult:
@@ -665,16 +674,17 @@ def apply_lynch(
 def apply_veto(game: Game, user_id: int) -> tuple[bool, str]:
     """Даймё отменяет голосование и становится обычным жителем."""
     player = player_by_user(game, user_id)
+    lang = player.lang
     if player is None or not player.alive:
-        return False, t(game.lang, "veto_unavailable")
+        return False, t(lang, "veto_unavailable")
     if player.role is not Role.DAIMYO:
-        return False, t(game.lang, "veto_only_daimyo")
+        return False, t(lang, "veto_only_daimyo")
     if player.veto_used:
-        return False, t(game.lang, "veto_used")
+        return False, t(lang, "veto_used")
     player.veto_used = True
     player.role = Role.BONSAI  # после вето — обычный мирный житель
     game.votes.clear()
-    return True, t(game.lang, "veto_applied")
+    return True, t(lang, "veto_applied")
 
 
 # ---------------------------------------------------------------------------

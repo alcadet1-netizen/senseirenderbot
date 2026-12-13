@@ -248,7 +248,7 @@ async def test_status_and_role_follow_game_lang():
 
 @pytest.mark.asyncio
 async def test_night_prompt_language():
-    """Подсказка ночи собирается на языке партии (en — без кириллицы)."""
+    """Подсказка ночи собирается на ЯЗЫКЕ ИГРОКА (не партии)."""
     from src.domain.senseimafia import engine as E
     from src.domain.senseimafia.models import NightKind, Phase
 
@@ -261,15 +261,18 @@ async def test_night_prompt_language():
     org = next(p for p in game.players if p.user_id == ORG)
     org.role = E.Role.SHOGUN
     org.alive = True
+    # Язык подсказки = язык игрока; у каждого игрока — свой.
+    org.lang = "en"
     prompt = svc._night_prompt(game, org, remaining=42)
     assert prompt is not None
     text, _kb = prompt
     assert "42" in text and "sec" in text
     assert not any(ch in text for ch in "АОУЭИЯаоуэиыя"), text[:120]
-    # Русская партия — русский текст.
-    game.lang = "ru"
+    # Тот же игрок по-русски — русский текст, партия остаётся en.
+    org.lang = "ru"
     text_ru, _ = svc._night_prompt(game, org, remaining=42)
     assert "сек" in text_ru
+    assert game.lang == "en"
     assert NightKind.MAFIA.value in ("mafia",)
 
 
@@ -302,8 +305,8 @@ def test_status_for_user_without_game_uses_client_lang():
 
 
 @pytest.mark.asyncio
-async def test_lang_switch_refreshes_night_prompt_in_place():
-    """Смена языка посреди ночи перерисовывает подсказки (edit, не спам)."""
+async def test_my_lang_switch_refreshes_night_prompt_in_place():
+    """Смена СВОЕГО языка посреди ночи перерисовывает подсказку."""
     import time as _time
 
     svc, bot = await _make_service()
@@ -312,6 +315,7 @@ async def test_lang_switch_refreshes_night_prompt_in_place():
     game.phase = Phase.NIGHT
     game.cycle = 1
     org = next(p for p in game.players if p.user_id == ORG)
+    org.lang = "ru"
     org.role = Role.SHOGUN
     org.alive = True
     prompt = svc._night_prompt(game, org, remaining=42)
@@ -320,9 +324,11 @@ async def test_lang_switch_refreshes_night_prompt_in_place():
     svc._night_msgs.setdefault(CHAT, {})[ORG] = sent.message_id
     svc._night_started[CHAT] = _time.monotonic()
     edits_before = len(bot.sent)
-    msg = await svc.set_lang(bot, CHAT, ORG, "en")
-    assert game.lang == "en"
-    assert msg == I.t("en", "lang_set")
+    msg = await svc.set_my_lang(bot, CHAT, ORG, "en")
+    assert org.lang == "en"
+    assert game.lang == "ru"  # язык чата не изменился
+    assert msg == I.t("en", "my_lang_set",
+                      name=I.t("en", "lang_names"))
     # Подсказка отредактирована на месте и стала английской.
     assert len(bot.sent) > edits_before
     _, last = bot.sent[-1]
@@ -359,3 +365,104 @@ async def test_lang_switch_refreshes_vote_ballot():
     _, last = bot.sent[-1]
     assert "Voting in progress" in last or "vote" in last.lower()
     assert not any(ch in last for ch in "АОУЭИЯаоуэиыя"), last[:120]
+
+
+# --------------------------------------------------------------------------
+# Персональный язык: два игрока с разными языками в ОДНОЙ партии
+# --------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_join_stores_player_language_and_roundtrips():
+    """Язык клиента при входе сохраняется в игроке и переживает снимок."""
+    from src.domain.senseimafia.serialize import game_from_doc, game_to_doc
+
+    svc, bot = await _make_service()
+    game = svc.get_game(CHAT)
+    await svc.join(bot, CHAT, MEMBER, "Mike", "mike", lang="en")
+    player = next(p for p in game.players if p.user_id == MEMBER)
+    assert player.lang == "en"
+    # Организатор (open_lobby с языком клиента) — тоже.
+    org = next(p for p in game.players if p.user_id == ORG)
+    assert org.lang == "en"
+    # Round-trip снимка: язык игрока едет в том же документе.
+    doc = game_to_doc(game)
+    back = game_from_doc(doc)
+    assert back is not None
+    assert next(p for p in back.players
+                if p.user_id == MEMBER).lang == "en"
+
+
+@pytest.mark.asyncio
+async def test_two_players_see_own_language_simultaneously():
+    """В одной партии: EN-игрок видит EN-подсказку, RU-игрок — RU."""
+    svc, bot = await _make_service()
+    game = svc.get_game(CHAT)
+    # Второй игрок входит ДО старта ночи (в наборе) на своём языке.
+    await svc.join(bot, CHAT, MEMBER, "Mike", "mike", lang="ru")
+    game.phase = Phase.NIGHT
+    game.cycle = 1
+    # Два игрока с РАЗНЫМИ языками за одним столом.
+    en_player = next(p for p in game.players if p.user_id == ORG)
+    en_player.role = Role.SHOGUN
+    en_player.alive = True
+    en_player.lang = "en"
+    ru_player = next(p for p in game.players if p.user_id == MEMBER)
+    ru_player.role = Role.SAMURAI
+    ru_player.alive = True
+
+    prompt_en = svc._night_prompt(game, en_player, remaining=42)
+    prompt_ru = svc._night_prompt(game, ru_player, remaining=42)
+    assert prompt_en is not None and prompt_ru is not None
+    text_en, text_ru = prompt_en[0], prompt_ru[0]
+    # Каждый видит СВОЙ язык, одновременно, в одной игре.
+    assert "sec" in text_en and "Choose" in text_en
+    assert not any(ch in text_en for ch in "АОУЭИЯаоуэиыя"), text_en[:120]
+    assert "сек" in text_ru and "Выберите" in text_ru
+    # Тосты движка — тоже персональные.
+    ok, msg_en = sm_submit(en_player, game)
+    ok, msg_ru = sm_submit(ru_player, game)
+    assert "Action" in msg_en
+    assert "Действие" in msg_ru or "принято" in msg_ru
+
+
+def sm_submit(player, game):
+    """Помощник: ночное действие игрока → (ok, msg) на ЕГО языке."""
+    from src.domain.senseimafia import engine as E
+    from src.domain.senseimafia.models import NightKind
+
+    if player.role is Role.SHOGUN:
+        return E.submit_night(game, player.user_id, NightKind.MAFIA, 2)
+    return E.submit_night(game, player.user_id, NightKind.PROTECT, 2)
+
+
+@pytest.mark.asyncio
+async def test_set_my_lang_only_for_self():
+    """Игрок меняет только свой язык; чат и другие — нет."""
+    svc, bot = await _make_service()
+    game = svc.get_game(CHAT)
+    assert game.lang == "en"
+    # Не участник — отказ.
+    denied = await svc.set_my_lang(bot, CHAT, 999999, "ru")
+    assert denied == I.t("en", "night_not_in_game")
+    # Участник меняет свой — язык чата не тронут.
+    msg = await svc.set_my_lang(bot, CHAT, ORG, "ru")
+    org = next(p for p in game.players if p.user_id == ORG)
+    assert org.lang == "ru" and game.lang == "en"
+    assert msg == I.t("ru", "my_lang_set", name=I.t("ru", "lang_names"))
+
+
+@pytest.mark.asyncio
+async def test_organizer_lang_and_player_lang_are_independent():
+    """/sm lang организатора меняет чат; язык игрока живёт отдельно."""
+    svc, bot = await _make_service()
+    game = svc.get_game(CHAT)
+    org = next(p for p in game.players if p.user_id == ORG)
+    org.lang = "ru"  # личный язык организатора — русский
+    assert game.lang == "en"
+    # Смена языка чата не трогает личный язык игрока.
+    await svc.set_lang(bot, CHAT, ORG, "ru")
+    assert game.lang == "ru"
+    assert org.lang == "ru"
+    await svc.set_lang(bot, CHAT, ORG, "en")
+    assert game.lang == "en"
+    assert org.lang == "ru"  # личный остался русским
