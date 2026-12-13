@@ -6,6 +6,7 @@ import pytest
 
 from src.domain.senseimafia import i18n as I
 from src.domain.senseimafia import roles as R
+from src.domain.senseimafia.models import Phase, Role
 
 # --------------------------------------------------------------------------
 # Базовые гарантии словаря
@@ -270,3 +271,91 @@ async def test_night_prompt_language():
     text_ru, _ = svc._night_prompt(game, org, remaining=42)
     assert "сек" in text_ru
     assert NightKind.MAFIA.value in ("mafia",)
+
+
+# --------------------------------------------------------------------------
+# Улучшения: язык справочных текстов и живой ререндер при смене языка
+# --------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_top_and_stats_follow_requested_lang():
+    """top/stats без партии рендерятся на языке вызова, не всегда ru."""
+    svc, _bot = await _make_service()
+    ru = await svc.top_text("ru")
+    en = await svc.top_text("en")
+    assert ru != en
+    assert "недоступна" in ru
+    assert "not available" in en
+    ru_s = await svc.my_stats_text(1, lang="ru")
+    en_s = await svc.my_stats_text(1, lang="en")
+    assert "Статистика" in ru_s and "Stats" in en_s
+    # Дефолт остался русским — существующие вызовы не меняются.
+    assert "недоступна" in await svc.top_text()
+
+
+def test_status_for_user_without_game_uses_client_lang():
+    svc = None  # создаём синхронно: сервис не требует БД для этого пути
+    from src.services.senseimafia_service import SenseiMafiaService
+    svc = SenseiMafiaService(None)
+    assert "No active game" in svc.status_for_user(42424242, lang="en")
+    assert "Активной игры нет" in svc.status_for_user(42424242, lang="ru")
+
+
+@pytest.mark.asyncio
+async def test_lang_switch_refreshes_night_prompt_in_place():
+    """Смена языка посреди ночи перерисовывает подсказки (edit, не спам)."""
+    import time as _time
+
+    svc, bot = await _make_service()
+    game = svc.get_game(CHAT)
+    game.lang = "ru"
+    game.phase = Phase.NIGHT
+    game.cycle = 1
+    org = next(p for p in game.players if p.user_id == ORG)
+    org.role = Role.SHOGUN
+    org.alive = True
+    prompt = svc._night_prompt(game, org, remaining=42)
+    assert prompt is not None
+    sent = await bot.send_message(ORG, prompt[0], reply_markup=prompt[1])
+    svc._night_msgs.setdefault(CHAT, {})[ORG] = sent.message_id
+    svc._night_started[CHAT] = _time.monotonic()
+    edits_before = len(bot.sent)
+    msg = await svc.set_lang(bot, CHAT, ORG, "en")
+    assert game.lang == "en"
+    assert msg == I.t("en", "lang_set")
+    # Подсказка отредактирована на месте и стала английской.
+    assert len(bot.sent) > edits_before
+    _, last = bot.sent[-1]
+    assert not any(ch in last for ch in "АОУЭИЯаоуэиыя"), last[:120]
+    assert "sec" in last
+
+
+@pytest.mark.asyncio
+async def test_lang_switch_rejected_when_game_ended():
+    svc, bot = await _make_service()
+    game = svc.get_game(CHAT)
+    game.phase = Phase.ENDED
+    msg = await svc.set_lang(bot, CHAT, ORG, "ru")
+    assert msg == I.t("en", "lang_ended")
+    assert game.lang == "en"  # язык не изменился
+
+
+@pytest.mark.asyncio
+async def test_lang_switch_refreshes_vote_ballot():
+    """Смена языка на голосовании перерисовывает бюллетень."""
+    svc, bot = await _make_service()
+    game = svc.get_game(CHAT)
+    game.lang = "ru"
+    game.phase = Phase.DAY
+    game.day_stage = "vote"
+    kb = svc._vote_kb(game)
+    sent = await bot.send_message(
+        CHAT, I.t("ru", "vote_open", lock="X", tally="—"),
+        reply_markup=kb)
+    svc._vote_msg[CHAT] = sent.message_id
+    svc._vote_deadline[CHAT] = __import__("time").monotonic() + 30
+    msg = await svc.set_lang(bot, CHAT, ORG, "en")
+    assert game.lang == "en" and msg == I.t("en", "lang_set")
+    _, last = bot.sent[-1]
+    assert "Voting in progress" in last or "vote" in last.lower()
+    assert not any(ch in last for ch in "АОУЭИЯаоуэиыя"), last[:120]

@@ -180,19 +180,20 @@ async def cmd_sm(message: Message, command: CommandObject,
         await message.answer(rules_text(lang))
         return
     if action == "top":
-        await message.answer(await service.top_text())
+        await message.answer(await service.top_text(lang))
         return
 
     # Роль секретна: /sm me всегда отвечает карточкой в ЛС, из любого чата.
     if action == "me":
-        await message.answer(await service.send_my_role(bot, user.id))
+        await message.answer(
+            await service.send_my_role(bot, user.id, lang))
         return
 
     # Статус доступен и из ЛС бота — показывает партию, в которой состоит
     # игрок (без Mongo: читается из памяти сервиса).
     if action == "status":
         reply = (service.status_text(message.chat.id) if in_group
-                 else service.status_for_user(user.id))
+                 else service.status_for_user(user.id, lang))
         await message.answer(reply)
         return
 
@@ -212,7 +213,8 @@ async def cmd_sm(message: Message, command: CommandObject,
 
     # Личная статистика — из любого чата (один find_one по _id).
     if action == "stats":
-        await message.answer(await service.my_stats_text(user.id))
+        await message.answer(
+            await service.my_stats_text(user.id, lang))
         return
 
     # Игровые подкоманды работают только в группе.

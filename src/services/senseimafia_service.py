@@ -147,6 +147,7 @@ class SenseiMafiaService:
         self._vote_deadline: dict[int, float] = {}     # дедлайн голосования
         self._vote_tick: float = 10.0
         self._monk_msg: dict[int, int] = {}            # ЛС Монаха (тик остатка)
+        self._monk_deadline: dict[int, float] = {}     # дедлайн окна Монаха
         self._monk_tick: float = 15.0
         self._vote_msg: dict[int, int] = {}       # chat -> message_id голосования
         self._shogun_msg: dict[int, tuple[int, int]] = {}  # chat -> (uid, msg)
@@ -171,7 +172,8 @@ class SenseiMafiaService:
         self._drafts: dict[int, tuple[int, int]] = {}  # uid -> (chat, seat) Оригами
         # Кому уже объяснили в чате, что ЛС закрыты (один раз за набор).
         self._lobby_warned: dict[int, set[int]] = {}
-        self._top_cache: tuple[float, str] | None = None
+        # Кэш /sm top на язык: EN и RU живут раздельно (TTL общий).
+        self._top_cache: dict[str, tuple[float, str]] = {}
 
     # ------------------------------------------------------------------
     # Доступ и утилиты
@@ -1412,6 +1414,8 @@ class SenseiMafiaService:
                 )
                 if sent is not None:
                     self._monk_msg[chat_id] = sent.message_id
+                    self._monk_deadline[chat_id] = (
+                        time.monotonic() + self._tm(game).monk)
                     try:
                         await self._wait(
                             chat_id, self._tm(game).monk,
@@ -1420,6 +1424,7 @@ class SenseiMafiaService:
                                 bot, game, left),
                             tick=self._monk_tick)
                     finally:
+                        self._monk_deadline.pop(chat_id, None)
                         mid = self._monk_msg.pop(chat_id, None)
                         if mid is not None:
                             chosen = sm.player_by_seat(
@@ -1795,24 +1800,25 @@ class SenseiMafiaService:
         except Exception as exc:
             logger.warning("senseimafia: stats update failed: %s", exc)
 
-    async def top_text(self) -> str:
-        # Короткий TTL-кэш: /sm top спамят, а Mongo M0 читать «на вес
-        # золота» (docs/free-tier-scaling.md). Ошибки не кэшируем.
+    async def top_text(self, lang: str = DEFAULT_LANG) -> str:
+        # Короткий TTL-кэш на язык: /sm top спамят, а Mongo M0 читать «на
+        # вес золота» (docs/free-tier-scaling.md). Ошибки не кэшируем.
         now = time.monotonic()
-        if self._top_cache is not None and now < self._top_cache[0]:
-            return self._top_cache[1]
+        cached = self._top_cache.get(lang)
+        if cached is not None and now < cached[0]:
+            return cached[1]
         if self.db is None:
-            return t(DEFAULT_LANG, "top_unavailable")
+            return t(lang, "top_unavailable")
         try:
             cursor = self.db.senseimafia_stats.find(
                 {"games": {"$gt": 0}}).sort("wins", -1).limit(10)
             docs = await cursor.to_list(length=10)
         except Exception as exc:
             logger.warning("senseimafia: top failed: %s", exc)
-            return t(DEFAULT_LANG, "top_unavailable")
+            return t(lang, "top_unavailable")
         if not docs:
-            return t(DEFAULT_LANG, "top_empty")
-        lines = [t(DEFAULT_LANG, "top_head")]
+            return t(lang, "top_empty")
+        lines = [t(lang, "top_head")]
         medals = {1: sm.premium("🥇"), 2: sm.premium("🥈"),
                   3: sm.premium("🥉")}
         for i, doc in enumerate(docs, start=1):
@@ -1820,11 +1826,11 @@ class SenseiMafiaService:
             prefix = f"@{_esc(name)}" if doc.get("username") else _esc(name)
             place = medals.get(i, f"{i}.")
             lines.append(
-                t(DEFAULT_LANG, "top_row", place=place, name=prefix,
+                t(lang, "top_row", place=place, name=prefix,
                   wins=doc.get("wins", 0), games=doc.get("games", 0))
             )
         text = "\n".join(lines)
-        self._top_cache = (now + TOP_CACHE_TTL_SECONDS, text)
+        self._top_cache[lang] = (now + TOP_CACHE_TTL_SECONDS, text)
         return text
 
     # ------------------------------------------------------------------
@@ -1938,14 +1944,15 @@ class SenseiMafiaService:
         stage = self._stage_title(game.day_stage, lang)
         return t(lang, "me_day", cycle=game.cycle, stage=stage)
 
-    async def send_my_role(self, bot: Bot, user_id: int) -> str:
+    async def send_my_role(self, bot: Bot, user_id: int,
+                           lang: str | None = None) -> str:
         """Повторно отправить карточку роли в ЛС (/sm me)."""
         game = self.find_user_game(user_id)
         player = (sm.player_by_user(game, user_id)
                   if game is not None else None)
         if player is None:
-            return t(DEFAULT_LANG, "me_none")
-        lang = game.lang if game is not None else DEFAULT_LANG
+            return t(lang or DEFAULT_LANG, "me_none")
+        lang = game.lang if game is not None else (lang or DEFAULT_LANG)
         if player.role is None:
             return t(lang, "me_in_lobby_wait")
         card = sm.role_card(player.role, lang)
@@ -1960,7 +1967,8 @@ class SenseiMafiaService:
             return t(lang, "me_dm_fail")
         return sm.premium("✅") + " " + t(lang, "me_card_sent")
 
-    def status_for_user(self, user_id: int) -> str:
+    def status_for_user(self, user_id: int,
+                        lang: str | None = None) -> str:
         """Статус партии игрока — работает из ЛС бота.
 
         В ЛС (ответ не виден чату) добавляем персональные строки: своя
@@ -1968,7 +1976,7 @@ class SenseiMafiaService:
         """
         game = self.find_user_game(user_id)
         if game is None:
-            return t(DEFAULT_LANG, "me_status_none")
+            return t(lang or DEFAULT_LANG, "me_status_none")
         lang = game.lang
         text = self.status_text(game.chat_id)
         extra: list[str] = []
@@ -2001,18 +2009,19 @@ class SenseiMafiaService:
             text += "\n" + "\n".join(extra)
         return text
 
-    async def my_stats_text(self, user_id: int) -> str:
+    async def my_stats_text(self, user_id: int,
+                            lang: str = DEFAULT_LANG) -> str:
         """Личная статистика (/sm stats): один find_one по _id — дёшево
         для Mongo M0; счётчики ролей накапливает _record_stats."""
         if self.db is None:
-            return t(DEFAULT_LANG, "stats_unavailable")
+            return t(lang, "stats_unavailable")
         try:
             doc = await self.db.senseimafia_stats.find_one({"_id": user_id})
         except Exception as exc:
             logger.warning("senseimafia: my stats failed: %s", exc)
-            return t(DEFAULT_LANG, "stats_unavailable")
+            return t(lang, "stats_unavailable")
         if not doc:
-            return t(DEFAULT_LANG, "stats_empty")
+            return t(lang, "stats_empty")
         games = int(doc.get("games") or 0)
         wins = int(doc.get("wins") or 0)
         winrate = round(wins * 100 / games) if games else 0
@@ -2022,17 +2031,17 @@ class SenseiMafiaService:
             key, count = max(roles.items(), key=lambda kv: kv[1])
             try:
                 spec = sm.ROLE_SPECS[sm.Role(key)]
-                stitle = (sm.spec_field(spec, "title", DEFAULT_LANG)
+                stitle = (sm.spec_field(spec, "title", lang)
                           or spec.title)
-                best = t(DEFAULT_LANG, "stats_best", emoji=spec.emoji,
+                best = t(lang, "stats_best", emoji=spec.emoji,
                          title=stitle, n=count)
             except (ValueError, KeyError):
                 pass  # неизвестная роль из старых данных — без блока
         return (
-            t(DEFAULT_LANG, "stats_head", games=games, wins=wins,
+            t(lang, "stats_head", games=games, wins=wins,
               winrate=winrate)
             + best
-            + t(DEFAULT_LANG, "stats_top_ref")
+            + t(lang, "stats_top_ref")
         )
 
     async def stop(self, bot: Bot, chat_id: int) -> str:
@@ -2143,10 +2152,26 @@ class SenseiMafiaService:
             await self._refresh_lobby(bot, game)
         return t(lang, "quick_off")
 
+    async def _apply_lang(self, bot: Bot, game: sm.Game,
+                          want: str) -> str:
+        """Сменить язык партии и перерисовать живые окна фазы.
+
+        Только правки существующих сообщений: новых задач, запросов к
+        Mongo и фоновых циклов нет (free-tier). Работает в любой активной
+        фазе — смена посреди ночи/дня обновляет подсказки и бюллетень.
+        """
+        if game.phase is sm.Phase.ENDED:
+            return t(game.lang, "lang_ended")
+        if game.lang != want:
+            game.lang = want
+            await self._save(game)  # тот же документ, один $set
+            await self._refresh_lobby(bot, game)  # no-op вне набора
+            await self._refresh_for_lang(bot, game)
+        return t(game.lang, "lang_set")
+
     async def set_lang(self, bot: Bot, chat_id: int, user_id: int,
                        want: str) -> str:
-        """Сменить язык партии (организатор): RU ⇄ EN, окно набора
-        перерисовывается на месте, тост на новом языке."""
+        """Сменить язык партии (организатор): RU ⇄ EN."""
         game = self._games.get(chat_id)
         if game is None:
             return t(DEFAULT_LANG, "start_no_lobby")
@@ -2154,11 +2179,38 @@ class SenseiMafiaService:
             return t(game.lang, "lang_only_org")
         if want not in ("ru", "en"):
             return t(game.lang, "lang_bad")
-        if game.lang != want:
-            game.lang = want
-            await self._save(game)
-            await self._refresh_lobby(bot, game)
-        return t(game.lang, "lang_set")
+        return await self._apply_lang(bot, game, want)
+
+    async def _refresh_for_lang(self, bot: Bot, game: sm.Game) -> None:
+        """Перерисовать живые окна фазы после смены языка (edit-in-place)."""
+        if game.phase is sm.Phase.NIGHT:
+            for uid, mid in list(
+                    (self._night_msgs.get(game.chat_id) or {}).items()):
+                player = sm.player_by_user(game, uid)
+                if player is None:
+                    continue
+                prompt = self._night_prompt(
+                    game, player, remaining=self._night_remaining(game))
+                if prompt is None:
+                    continue
+                text, kb = prompt
+                await self._edit(bot, uid, mid, text, kb)
+            await self._refresh_shogun_prompt(bot, game)
+            await self._refresh_advice(bot, game)
+        elif game.phase is sm.Phase.DAY:
+            if game.day_stage == "discuss":
+                await self._refresh_discuss(bot, game)
+            elif game.day_stage == "vote":
+                await self._refresh_vote(bot, game)
+            elif game.day_stage == "monk":
+                mid = self._monk_msg.get(game.chat_id)
+                deadline = self._monk_deadline.get(game.chat_id)
+                monk = next((p for p in sm.alive_players(game)
+                             if p.role is sm.Role.MONK), None)
+                if (mid is not None and deadline is not None
+                        and monk is not None):
+                    await self._refresh_monk(
+                        bot, game, max(0.0, deadline - time.monotonic()))
 
     async def cancel_request(self, bot: Bot, chat_id: int,
                              user_id: int) -> str:
@@ -2384,14 +2436,11 @@ class SenseiMafiaService:
             return await self.leave(bot, chat_id, user_id)
 
         if code == "y":
-            # Переключение языка партии (только организатор):
-            # RU ⇄ EN, окно набора и все тексты перерисовываются.
+            # Переключение языка партии (только организатор): RU ⇄ EN.
             if user_id != game.started_by:
                 return t(lang, "lang_only_org")
-            game.lang = "en" if game.lang == "ru" else "ru"
-            await self._save(game)
-            await self._refresh_lobby(bot, game)
-            return t(game.lang, "lang_set")
+            want = "en" if game.lang == "ru" else "ru"
+            return await self._apply_lang(bot, game, want)
 
         if code in ("x", "z"):
             # Решение по недобору: продлить (x) / закрыть (z) набор.
