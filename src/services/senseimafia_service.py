@@ -829,7 +829,7 @@ class SenseiMafiaService:
         for player in game.players:
             card = sm.role_card(player.role, player.lang)
             team = self._team_lines(game, player)
-            text = t(game.lang, "role_dm_head",
+            text = t(player.lang, "role_dm_head",
                      seat=player.seat, card=card, team=team)
             await self._dm(bot, player.user_id, text)
 

@@ -434,7 +434,7 @@ def role_card(role: Role, lang: str = "ru") -> str:
     win = spec_field(spec, "win", lang) or spec.win
     night_label = "Ночь:" if lang != "en" else "Night:"
     day_label = "День:" if lang != "en" else "Day:"
-    lines = [f"{spec.emoji} <b>{title}</b> — {side}"]
+    lines = [f"{premium(spec.emoji)} <b>{title}</b> — {side}"]
     if spec.night and night:
         lines.append(f"{premium('🌙')} {night_label} {night}")
     if spec.day and day:
@@ -464,6 +464,6 @@ def roles_catalog(lang: str = "ru") -> str:
             if spec.alignment is alignment:
                 title = spec_field(spec, "title", lang) or spec.title
                 summary = spec_field(spec, "summary", lang) or spec.summary
-                out.append(f"{spec.emoji} <b>{title}</b> — {summary}")
+                out.append(f"{premium(spec.emoji)} <b>{title}</b> — {summary}")
         out.append("")
     return "\n".join(out).strip()

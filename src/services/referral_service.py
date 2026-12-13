@@ -8,6 +8,7 @@ from typing import Tuple, Optional
 
 from src.core.config import settings
 from src.services.user_service import UserService
+from src.domain.senseimafia.emoji import premium
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ class ReferralService:
         # We need to convert to the expected tuple (bool, str)
         if result.get("success"):
             return True, (
-                '🥷 Приглашение принято!\n\n'
+                premium('🥷') + ' Приглашение принято!\n\n'
                 'Бонус 50 Coin — после активности в три разных дня и платного '
                 'улучшения катаны; при наличии средств банка.'
             )

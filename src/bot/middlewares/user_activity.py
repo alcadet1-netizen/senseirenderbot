@@ -772,8 +772,9 @@ class ActivityProcessor:
         """RU keeps the classic Visuals card; EN gets the localized kit."""
         name = user.username or user.full_name or f"User {user.id}"
         if i18n.normalize(result.language) == 'en':
-            return i18n.tr('en', 'starter.title', mention=name,
-                           coins=int(result.starter_coins or 0))
+            return Visuals.premiumize(i18n.tr(
+                'en', 'starter.title', mention=name,
+                coins=int(result.starter_coins or 0)))
         return Visuals.welcome_bonus_message(name, coins=result.starter_coins)
 
     def _create_level_up_notification(

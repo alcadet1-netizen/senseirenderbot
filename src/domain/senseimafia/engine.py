@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import random
 
+from .emoji import premium
 from .i18n import t
 from .models import (
     NIGHT_KIND_BY_ROLE,
@@ -737,6 +738,7 @@ def roster_text(game: Game) -> str:
         elif p.original_role is Role.DAIMYO and p.veto_used:
             note = t(lang, "roster_note_veto")
         lines.append(
-            f"  #{p.seat} {p.mention()} — {spec.emoji} {title} ({status}){note}"
+            f"  #{p.seat} {p.mention()} — {premium(spec.emoji)} "
+            f"{title} ({status}){note}"
         )
     return "\n".join(lines)

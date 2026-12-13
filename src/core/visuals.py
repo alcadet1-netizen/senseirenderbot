@@ -446,7 +446,14 @@ class Visuals:
 
     _PREMIUMIZABLE = {"🔥": "random_fire_emoji",
                       "⚠️": "random_warning_emoji",
-                      "❄️": "random_cold_emoji"}
+                      "❄️": "random_cold_emoji",
+                      "🥷": "random_ninja_emoji"}
+
+    @staticmethod
+    def random_ninja_emoji() -> str:
+        """Премиум-ниндзя из общего набора «Сенсей Мафия» (6 id)."""
+        from src.domain.senseimafia.emoji import premium
+        return premium("🥷")
 
     @classmethod
     def premiumize(cls, text: str) -> str:
@@ -1127,7 +1134,7 @@ class Visuals:
         amount = f"{coins:,.2f}".rstrip("0").rstrip(".").replace(",", " ").replace(".", ",")
         coin_line = f"💰 <b>+{amount} Coin</b>" if coins > 0 else "💰 <b>0 Coin</b> · не начислены"
         return (f"🎁 <b>СТАРТОВЫЙ НАБОР</b>\n"
-                f"🥷 {safe_name}\n\n"
+                f"{cls.random_ninja_emoji()} {safe_name}\n\n"
                 f"🥋 Уровень 1\n"
                 f"{coin_line}\n"
                 f"🗡 Катана 10 см")

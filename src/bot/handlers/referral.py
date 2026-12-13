@@ -11,6 +11,7 @@ from aiogram.exceptions import TelegramBadRequest
 from src.core.container import Container
 from src.domain.entities.referral import ReferralRank, REWARDS, ReferralStats
 from src.core.visuals import Visuals
+from src.domain.senseimafia.emoji import premium as _premium_ninja
 from src.bot.keyboards.inline import (
     get_referral_keyboard, 
     get_referral_back_keyboard, 
@@ -108,7 +109,7 @@ def format_stats_card(stats: ReferralStats, name: str) -> str:
     """Форматирует карточку статистики."""
     empty = "\n\n<i>Первый ученик начинается с одного приглашения. Создай объявление ниже ↓</i>" if not stats.level_1_count else ""
     return (
-        f"🥷 <b>ДОДЗЁ ПРИГЛАШЕНИЙ</b>\n{name}\n\n"
+        f"{_premium_ninja('🥷')} <b>ДОДЗЁ ПРИГЛАШЕНИЙ</b>\n{name}\n\n"
         f"💰 Заработано по новой программе: <b>{coin_text(stats.total_coins_earned)} Coin</b>\n\n"
         f"🌳 <b>Твоя сеть</b>\n"
         f"├ I уровень: {stats.level_1_count} · бонус выдан {stats.level_1_active}\n"
@@ -163,7 +164,7 @@ async def cmd_ref(msg: Message, container: Container):
     if msg.chat.type != 'private':
         from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
         bot = await msg.bot.get_me()
-        await msg.answer('🥷 Твоё додзё приглашений — в личном кабинете.\nСсылка, объявление, ученики и доход — всё там.',
+        await msg.answer(_premium_ninja("🥷") + ' Твоё додзё приглашений — в личном кабинете.\nСсылка, объявление, ученики и доход — всё там.',
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
                 text='🥷 Открыть моё додзё', url=f'https://t.me/{bot.username}?start=referrals_menu')]]))
         return
@@ -436,5 +437,6 @@ async def referral_inline(query):
     link = get_ref_link(bot.username, query.from_user.id)
     await query.answer([InlineQueryResultArticle(id=f"ref_{query.from_user.id}",
         title="🥷 Приглашение в додзё", description="Объявление с твоей кнопкой и копированием ссылки",
-        input_message_content=InputTextMessageContent(message_text=ADVERT_TEXT, parse_mode="HTML"),
+        input_message_content=InputTextMessageContent(
+            message_text=Visuals.premiumize(ADVERT_TEXT), parse_mode="HTML"),
         reply_markup=advert_keyboard(link))], cache_time=0, is_personal=True)

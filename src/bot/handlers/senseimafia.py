@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from aiogram import Bot, F, Router
 from aiogram.filters import BaseFilter, Command, CommandObject
@@ -365,6 +366,15 @@ async def origami_text(message: Message, container: Container,
 
 
 @router.callback_query(F.data.startswith("sm:"))
+def _alert_text(reply: str) -> str:
+    """Текст для cb.answer: алерты Telegram — плоские, без HTML.
+
+    Служебная разметка (премиум-эмодзи <a href=...>) показалась бы в
+    алерте буквально — вырезаем теги, содержимое остаётся.
+    """
+    return re.sub(r"<[^>]+>", "", reply)
+
+
 async def sm_callback(cb: CallbackQuery, container: Container,
                       bot: Bot) -> None:
     parts = (cb.data or "").split(":")
@@ -394,7 +404,7 @@ async def sm_callback(cb: CallbackQuery, container: Container,
         reply = await service.restart_lobby(
             bot, chat_id, user.id, user.full_name, user.username,
             lang=_user_lang(user))
-        await cb.answer(reply[:190], show_alert=True)
+        await cb.answer(_alert_text(reply)[:190], show_alert=True)
         return
 
     if code == "j":
@@ -415,7 +425,7 @@ async def sm_callback(cb: CallbackQuery, container: Container,
                               "join_error"), show_alert=True)
             return
         # Ответ алертом: вход в игру должен подтверждаться однозначно.
-        await cb.answer(reply[:190], show_alert=True)
+        await cb.answer(_alert_text(reply)[:190], show_alert=True)
         return
 
     try:
@@ -430,7 +440,7 @@ async def sm_callback(cb: CallbackQuery, container: Container,
                           "error_generic"), show_alert=True)
         return
     if reply:
-        await cb.answer(reply[:190])
+        await cb.answer(_alert_text(reply)[:190])
     else:
         await cb.answer()
 
