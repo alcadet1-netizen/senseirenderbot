@@ -572,3 +572,74 @@ async def test_set_lang_no_game_uses_client_language():
     assert msg.startswith("No open lobby")
     msg = await svc.set_my_lang(bot, 999002, 42, "en", lang="en")
     assert msg.startswith("No open lobby")
+
+
+# --------------------------------------------------------------------------
+# Премиум-ниндзя 🥷:6 id, везде в HTML-текстах, кроме кнопок
+# --------------------------------------------------------------------------
+
+def test_ninja_premium_registry_has_six_ids():
+    from src.domain.senseimafia.emoji import PREMIUM_EMOJI, premium
+
+    ids = PREMIUM_EMOJI["🥷"]
+    assert ids == ("5463128289465867523", "5163410881547076764",
+                   "6305120709035168006", "6030595135438327694",
+                   "5474373248286223145", "5379917326785198359")
+    out = premium("🥷")
+    assert out.startswith('<a href="tg://emoji?id=')
+    assert out.endswith(">🥷</a>")
+
+
+def test_t_wraps_ninja_but_never_the_button():
+    """Все игровые тексты — с премиум-ниндзей; подпись кнопки — обычный."""
+    from src.domain.senseimafia.i18n import t
+
+    for lang in ("ru", "en"):
+        for key in ("lobby_title", "lobby_opened", "help_text",
+                    "me_card_head", "role_dm_head"):
+            out = t(lang, key, **({"n": 1, "mx": 9, "min": 5, "dur": "1:30",
+                                   "seat": 1, "card": "c", "team": "t",
+                                   "alive": ""} if key != "lobby_title" else {}))
+            assert "tg://emoji?id=" in out, (lang, key)
+            assert ">🥷</a>" in out, (lang, key)
+    # Кнопка: Bot API не отдаёт entities в caption — остаётся обычный символ.
+    for lang in ("ru", "en"):
+        btn = t(lang, "btn_join")
+        assert btn.startswith("🥷") and "tg://emoji" not in btn
+
+
+def test_t_does_not_double_wrap_existing_premium():
+    from src.domain.senseimafia.emoji import premium
+    from src.domain.senseimafia.i18n import t
+
+    already = premium("🥷")
+    out = t("ru", "day_lynched", seat=3, name="Игрок",
+            role=f" — {already} <b>Ниндзя</b>")
+    assert out.count("tg://emoji?id=") == 1, out
+
+
+def test_alert_text_flattens_premium_markup():
+    """Тосты cb.answer — плоские: ссылка премиум-эмодзи не должна светиться."""
+    from src.bot.handlers.senseimafia import _alert_text
+    from src.domain.senseimafia.emoji import premium
+
+    flat = _alert_text(f"{premium('🥷')} Привет <b>мир</b> &amp; ко")
+    assert "<" not in flat and ">" not in flat
+    assert "🥷" in flat and "Привет" in flat and "мир" in flat
+
+
+def test_visuals_premiumize_covers_ninja():
+    from src.core.visuals import Visuals
+
+    out = Visuals.premiumize("🥷 в тени")
+    assert "tg://emoji?id=" in out and out.endswith("в тени")
+    assert out.count("tg://emoji?id=") == 1  # один вызов — одна ссылка
+
+
+def test_role_card_and_catalog_carry_premium_ninja():
+    from src.domain.senseimafia import Role, role_card, roles_catalog
+
+    card = role_card(Role.NINJA, "ru")
+    assert "tg://emoji?id=" in card and ">🥷</a>" in card
+    cat = roles_catalog("en")
+    assert "tg://emoji?id=" in cat

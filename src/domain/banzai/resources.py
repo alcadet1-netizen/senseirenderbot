@@ -3,6 +3,7 @@
 """
 
 from src.core.constants import DIAMOND_EMOJI
+from src.domain.senseimafia.emoji import premium
 
 TAUNTS = [
     "перехватил корону! 👑",
@@ -13,7 +14,7 @@ TAUNTS = [
     "появился из тени! 🌑",
     "появился из тени! 🌑",
     "вышел из темноты! 🌙",
-    "ударил как ниндзя! 🥷",
+    premium("🥷") + " ударил как ниндзя!",
     "атаковал бесшумно! 👤",
     "похитил корону! 👑",
     "стащил первенство! 🏆",

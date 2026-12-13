@@ -652,7 +652,7 @@ class BanzaiService:
                             last_taunt_ts = self._last_taunt_ts.get(chat_id, 0)
                             if now_ts - last_taunt_ts > 15:  # Минимум 15 секунд между сообщениями
                                 display = await self._get_user_display(chat_id, bot, int(current_leader_id))
-                                taunt = random.choice(Visuals.TAUNTS)  # Используем taunts из visuals
+                                taunt = Visuals.premiumize(random.choice(Visuals.TAUNTS))  # Используем taunts из visuals
                                 msg = await bot.send_message(
                                     chat_id,
                                     f"⚡ <b>{html.escape(display)}</b> {taunt}",

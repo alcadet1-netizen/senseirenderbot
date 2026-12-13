@@ -8,7 +8,12 @@
 Чистый домен: без Telegram и БД. Покрытие контролируется тестом
 ``test_i18n_every_key_has_both_languages``.
 """
+
 from __future__ import annotations
+
+import re
+
+from .emoji import premium
 
 LANGS: tuple[str, ...] = ("ru", "en")
 DEFAULT_LANG = "ru"
@@ -24,15 +29,30 @@ def normalize_lang(value: str | None) -> str:
 TEXTS: dict[str, dict[str, str]] = {}
 
 
+# Подписи кнопок: Bot API не отдаёт entities в caption — там остаётся
+# обычный символ (см. docstring emoji.py).
+_PLAIN_KEYS = frozenset({"btn_join"})
+# Не трогаем 🥷, уже вставленный в <a href="tg://emoji?id=..."> (варнинг
+# от двойной вложенности при подстановке kwargs).
+_PREWRAPPED = re.compile(r"(?<!>)🥷")
+
+
 def t(lang: str, key: str, **kwargs) -> str:
-    """Локализованный шаблон; при отсутствии перевода — русский."""
+    """Локализованный шаблон; при отсутствии перевода — русский.
+
+    Каждый 🥷 в тексте заменяется на премиум-эмодзи (случайный id из
+    набора) — все игровые тексты уходят с parse_mode=HTML.
+    """
     entry = TEXTS.get(key)
     if entry is None:
         raise KeyError(f"unknown i18n key: {key}")
     template = entry.get(lang) or entry.get("ru")
     if template is None:
         raise KeyError(f"i18n key has no russian text: {key}")
-    return template.format(**kwargs) if kwargs else template
+    out = template.format(**kwargs) if kwargs else template
+    if key not in _PLAIN_KEYS and "🥷" in out:
+        out = _PREWRAPPED.sub(lambda _: premium("🥷"), out)
+    return out
 
 
 TEXTS.update({
