@@ -197,8 +197,13 @@ async def cmd_sm(message: Message, command: CommandObject,
     # Статус доступен и из ЛС бота — показывает партию, в которой состоит
     # игрок (без Mongo: читается из памяти сервиса).
     if action == "status":
-        reply = (service.status_text(message.chat.id) if in_group
-                 else service.status_for_user(user.id, lang))
+        if not in_group:
+            reply = service.status_for_user(user.id, lang)
+        elif service.get_game(message.chat.id) is None:
+            # В этом чате партии нет — статус на языке клиента.
+            reply = t(lang, "status_none")
+        else:
+            reply = service.status_text(message.chat.id)
         await message.answer(reply)
         return
 
@@ -243,10 +248,20 @@ async def cmd_sm(message: Message, command: CommandObject,
         # личный интерфейс (подсказки, карточки, тосты).
         if game is not None and user.id != game.started_by:
             reply = await service.set_my_lang(
-                bot, message.chat.id, user.id, want)
-        else:
+                bot, message.chat.id, user.id, want, lang=lang)
+        elif game is not None:
             reply = await service.set_lang(
-                bot, message.chat.id, user.id, want)
+                bot, message.chat.id, user.id, want, lang=lang)
+        else:
+            # В этом чате партии нет: если игрок состоит в партии в
+            # другом месте — переключаем его личный язык там.
+            elsewhere = service.find_user_game(user.id)
+            if elsewhere is not None:
+                reply = await service.set_my_lang(
+                    bot, elsewhere.chat_id, user.id, want, lang=lang)
+            else:
+                reply = await service.set_lang(
+                    bot, message.chat.id, user.id, want, lang=lang)
         await message.answer(reply)
         return
 
@@ -265,25 +280,30 @@ async def cmd_sm(message: Message, command: CommandObject,
 
     if action == "setup":
         if len(args) > 1 and args[1].lower() in SETUP_OFF_TOKENS:
-            reply = await service.set_setup(bot, chat_id, None)
+            reply = await service.set_setup(bot, chat_id, None,
+                                            lang=lang)
         elif len(args) > 1:
             if args[1].isdigit():
                 reply = await service.set_setup(bot, chat_id,
-                                                int(args[1]))
+                                                int(args[1]),
+                                                lang=lang)
             else:
                 reply = t(lang, "setup_size_hint")
         else:
-            reply = service.setup_text(chat_id)
+            reply = service.setup_text(chat_id, lang)
     elif action == "quick":
         off = len(args) > 1 and args[1].lower() in SETUP_OFF_TOKENS
-        reply = await service.set_quick(bot, chat_id, not off)
+        reply = await service.set_quick(bot, chat_id, not off,
+                                        lang=lang)
     elif action == "cancel":
-        reply = await service.cancel_request(bot, chat_id, user.id)
+        reply = await service.cancel_request(bot, chat_id, user.id,
+                                              lang=lang)
     elif action == "kick":
         if len(args) < 2:
             reply = t(lang, "kick_usage")
         else:
-            reply = await service.kick(bot, chat_id, user.id, args[1])
+            reply = await service.kick(bot, chat_id, user.id, args[1],
+                                       lang=lang)
     elif action == "start":
         if quick:
             # /sm start quick — быстрый режим для этой партии.
@@ -297,16 +317,17 @@ async def cmd_sm(message: Message, command: CommandObject,
             bot, chat_id, user.id, user.full_name, user.username,
             lang=_user_lang(user))
     elif action == "leave":
-        reply = await service.leave(bot, chat_id, user.id)
+        reply = await service.leave(bot, chat_id, user.id, lang=lang)
     elif action == "go":
-        reply = await service.start_now(bot, chat_id, user.id)
+        reply = await service.start_now(bot, chat_id, user.id,
+                                        lang=lang)
     elif action == "stop":
         game = service.get_game(chat_id)
         if game is None:
             reply = t(lang, "stop_none")
         elif user.id == game.started_by or await _is_chat_admin(
                 bot, chat_id, user.id):
-            reply = await service.stop(bot, chat_id)
+            reply = await service.stop(bot, chat_id, lang=lang)
         else:
             reply = t(lang, "stop_org")
     else:
@@ -336,7 +357,9 @@ async def origami_text(message: Message, container: Container,
     if user is None:
         return
     reply = await container.senseimafia_service.submit_origami_text(
-        bot, user.id, message.text or "")
+        bot, user.id, message.text or "",
+        lang=_lang_for(container.senseimafia_service, message.chat.id,
+                       user))
     if reply:
         await message.answer(reply)
 

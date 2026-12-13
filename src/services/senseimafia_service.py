@@ -654,10 +654,11 @@ class SenseiMafiaService:
             await self._begin(bot, game)
         return msg
 
-    async def leave(self, bot: Bot, chat_id: int, user_id: int) -> str:
+    async def leave(self, bot: Bot, chat_id: int, user_id: int,
+                    lang: str | None = None) -> str:
         game = self._games.get(chat_id)
         if game is None:
-            return t(DEFAULT_LANG, "leave_no_game")
+            return t(lang or DEFAULT_LANG, "leave_no_game")
         leaver = sm.player_by_user(game, user_id)
         ok, msg = sm.remove_player(
             game, user_id,
@@ -729,10 +730,11 @@ class SenseiMafiaService:
             logger.warning("senseimafia: lobby message re-posted chat=%s",
                            game.chat_id)
 
-    async def start_now(self, bot: Bot, chat_id: int, user_id: int) -> str:
+    async def start_now(self, bot: Bot, chat_id: int, user_id: int,
+                        lang: str | None = None) -> str:
         game = self._games.get(chat_id)
         if game is None or game.phase is not sm.Phase.LOBBY:
-            return t(DEFAULT_LANG, "start_no_lobby")
+            return t(lang or DEFAULT_LANG, "start_no_lobby")
         lang = game.lang
         if user_id != game.started_by and not sm.player_by_user(game, user_id):
             return t(lang, "start_not_member")
@@ -2056,10 +2058,11 @@ class SenseiMafiaService:
             + t(lang, "stats_top_ref")
         )
 
-    async def stop(self, bot: Bot, chat_id: int) -> str:
+    async def stop(self, bot: Bot, chat_id: int,
+                   lang: str | None = None) -> str:
         game = self._games.get(chat_id)
         if game is None:
-            return t(DEFAULT_LANG, "stop_none")
+            return t(lang or DEFAULT_LANG, "stop_none")
         lang = game.lang
         if game.phase is sm.Phase.ENDED:
             await self._drop(chat_id, keep_game=False)
@@ -2078,10 +2081,10 @@ class SenseiMafiaService:
     # Управление партией: setup / quick / cancel / kick
     # ------------------------------------------------------------------
 
-    def setup_text(self, chat_id: int) -> str:
+    def setup_text(self, chat_id: int, lang: str | None = None) -> str:
         """Пресеты состава для /sm setup (без запросов — чистый текст)."""
-        lang = self._games[chat_id].lang if chat_id in self._games \
-            else DEFAULT_LANG
+        lang = (self._games[chat_id].lang if chat_id in self._games
+                else (lang or DEFAULT_LANG))
         lines = [
             t(lang, "setup_head"),
             t(lang, "setup_rule"),
@@ -2107,10 +2110,10 @@ class SenseiMafiaService:
         return "\n".join(lines)
 
     async def set_setup(self, bot: Bot, chat_id: int,
-                        size: int | None) -> str:
+                        size: int | None, lang: str | None = None) -> str:
         """Задать/снять пресет стола (до старта, в наборе)."""
         game = self._games.get(chat_id)
-        lang = game.lang if game is not None else DEFAULT_LANG
+        lang = game.lang if game is not None else (lang or DEFAULT_LANG)
         if game is not None and game.phase is not sm.Phase.LOBBY:
             return t(lang, "setup_only_lobby")
         if size is None:
@@ -2140,10 +2143,11 @@ class SenseiMafiaService:
         return t(lang, "setup_applied", n=size, maf=maf,
                  titles=titles)
 
-    async def set_quick(self, bot: Bot, chat_id: int, on: bool) -> str:
+    async def set_quick(self, bot: Bot, chat_id: int, on: bool,
+                        lang: str | None = None) -> str:
         """Быстрый режим /sm quick: все окна ×0.4 до выключения."""
         game = self._games.get(chat_id)
-        lang = game.lang if game is not None else DEFAULT_LANG
+        lang = game.lang if game is not None else (lang or DEFAULT_LANG)
         if game is not None and game.phase is not sm.Phase.LOBBY:
             return t(lang, "quick_only_lobby")
         tm = self._quick_timings
@@ -2183,11 +2187,11 @@ class SenseiMafiaService:
         return t(game.lang, "lang_set")
 
     async def set_lang(self, bot: Bot, chat_id: int, user_id: int,
-                       want: str) -> str:
+                       want: str, lang: str | None = None) -> str:
         """Сменить язык партии (организатор): RU ⇄ EN."""
         game = self._games.get(chat_id)
         if game is None:
-            return t(DEFAULT_LANG, "start_no_lobby")
+            return t(lang or DEFAULT_LANG, "start_no_lobby")
         if user_id != game.started_by:
             return t(game.lang, "lang_only_org")
         if want not in ("ru", "en"):
@@ -2214,7 +2218,7 @@ class SenseiMafiaService:
                  mine=mine.upper())
 
     async def set_my_lang(self, bot: Bot, chat_id: int, user_id: int,
-                          want: str) -> str:
+                          want: str, lang: str | None = None) -> str:
         """Сменить СВОЙ язык интерфейса (любой игрок, не только орг.).
 
         Личные тексты (подсказки, карточки, тосты) — на языке игрока;
@@ -2222,7 +2226,7 @@ class SenseiMafiaService:
         """
         game = self._games.get(chat_id)
         if game is None:
-            return t(DEFAULT_LANG, "start_no_lobby")
+            return t(lang or DEFAULT_LANG, "start_no_lobby")
         player = sm.player_by_user(game, user_id)
         if player is None:
             return t(game.lang, "night_not_in_game")
@@ -2273,11 +2277,11 @@ class SenseiMafiaService:
                     bot, game, max(0.0, deadline - time.monotonic()))
 
     async def cancel_request(self, bot: Bot, chat_id: int,
-                             user_id: int) -> str:
+                             user_id: int, lang: str | None = None) -> str:
         """/sm cancel: подтверждение кнопкой перед отменой партии."""
         game = self._games.get(chat_id)
         if game is None:
-            return t(DEFAULT_LANG, "cancel_none")
+            return t(lang or DEFAULT_LANG, "cancel_none")
         lang = game.lang
         if game.phase is sm.Phase.ENDED:
             return t(lang, "cancel_ended")
@@ -2295,11 +2299,11 @@ class SenseiMafiaService:
         return t(lang, "cancel_confirm_return")
 
     async def kick(self, bot: Bot, chat_id: int, by_user: int,
-                   target: str) -> str:
+                   target: str, lang: str | None = None) -> str:
         """/sm kick @user: исключить из набора (только организатор)."""
         game = self._games.get(chat_id)
         if game is None:
-            return t(DEFAULT_LANG, "cancel_none")
+            return t(lang or DEFAULT_LANG, "cancel_none")
         lang = game.lang
         if game.phase is not sm.Phase.LOBBY:
             return t(lang, "kick_only_lobby")
@@ -2660,7 +2664,8 @@ class SenseiMafiaService:
         await self._edit(bot, shogun_uid, message_id, text, kb)
 
     async def submit_origami_text(self, bot: Bot, user_id: int,
-                                  text: str) -> str | None:
+                                  text: str,
+                                  lang: str | None = None) -> str | None:
         """Текст анонимного письма из ЛС. None — черновика не было."""
         draft = self._drafts.pop(user_id, None)
         if draft is None:
@@ -2672,7 +2677,7 @@ class SenseiMafiaService:
                 _p = sm.player_by_user(game, user_id)
                 return t(_p.lang if _p is not None else game.lang,
                          "cb_night_over")
-            return t(DEFAULT_LANG, "cb_night_over")
+            return t(normalize_lang(lang) or DEFAULT_LANG, "cb_night_over")
         ok, msg = sm.submit_night(game, user_id, sm.NightKind.ORIGAMI,
                                   seat, text=text)
         if ok:
