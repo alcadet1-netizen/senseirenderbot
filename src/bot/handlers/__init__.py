@@ -101,6 +101,10 @@ def setup_routers() -> Router:
     main_router.include_router(referral_router)
 
     # 4. Callbacks и триггеры (низкий приоритет, отрабатывают последними)
+    # Голосование «сенсей вытрезвитель» — до триггеров, чтобы его текст
+    # не схватывался общим триггером «сенсей».
+    from src.bot.handlers.sober_vote import router as sober_vote_router
+    main_router.include_router(sober_vote_router)
     main_router.include_router(callbacks_router)
     main_router.include_router(triggers_router)
 
