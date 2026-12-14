@@ -72,13 +72,10 @@ def reset_state() -> None:
     _COOLDOWN.clear()
 
 
-def active_vote(chat_id: int) -> dict | None:
-    """Голосование чата; просроченное снимается лениво."""
-    vote = _ACTIVE.get(chat_id)
-    if vote and time.time() - float(vote.get("created", 0)) > VOTE_TTL_SECONDS:
-        _ACTIVE.pop(chat_id, None)
-        return None
-    return vote
+def peek_vote(chat_id: int) -> dict | None:
+    """Окно голосования чата без снятия: устаревание обрабатывает
+    apply_reaction (чтобы показать «время вышло») и start (prune)."""
+    return _ACTIVE.get(chat_id)
 
 
 def side_from_reaction(reactions) -> str | None:
@@ -97,23 +94,50 @@ def _premium(text: str) -> str:
     return Visuals.premiumize(text)
 
 
-def announcement_text(target_name: str, phrase: str) -> str:
+def timer_text(created: float, now: float | None = None) -> str:
+    """Понятный отсчёт до конца голосования (относительное время:
+
+    часовые пояса чатов различаются, абсолютные часы соврали бы)."""
+    now = time.time() if now is None else now
+    left = created + VOTE_TTL_SECONDS - now
+    if left <= 0:
+        return "⏳ Время вышло"
+    if left < 60:
+        return "⏳ Конец голосования через меньше минуты"
+    return f"⏳ Конец голосования через ~{math.ceil(left / 60)} мин"
+
+
+def announcement_text(target_name: str, phrase: str, created: float) -> str:
     safe = html.escape(target_name)
     return _premium(
         f"🗳 {html.escape(phrase)}: {safe}\n"
         f"За — 0/{VOTES_REQUIRED} · Против — 0/{VOTES_REQUIRED}\n"
+        f"{timer_text(created)}\n"
         f"Голосуй реакциями: 👍 — за, 👎 — против. "
         f"{safe} не голосует."
     )
 
 
-def progress_text(target_name: str, counts: dict, phrase: str) -> str:
+def progress_text(target_name: str, counts: dict, phrase: str,
+                  created: float) -> str:
     safe = html.escape(target_name)
     return _premium(
         f"🗳 {html.escape(phrase)}: {safe}\n"
         f"За — {counts['for']}/{VOTES_REQUIRED} · "
         f"Против — {counts['against']}/{VOTES_REQUIRED}\n"
+        f"{timer_text(created)}\n"
         f"Голосуй реакциями: 👍 — за, 👎 — против."
+    )
+
+
+def expired_text(target_name: str, counts: dict, phrase: str) -> str:
+    """Окно закрыто по времени: первая реакция после TTL показывает итог."""
+    safe = html.escape(target_name)
+    return _premium(
+        f"⏳ Время вышло — голосование закрыто\n"
+        f"🗳 {html.escape(phrase)}: {safe}\n"
+        f"За — {counts['for']}/{VOTES_REQUIRED} · "
+        f"Против — {counts['against']}/{VOTES_REQUIRED}"
     )
 
 
@@ -155,11 +179,13 @@ class SoberVoteService:
                     target_id: int | None = None,
                     target_name: str | None = None,
                     username: str | None = None) -> dict:
-        existing = _ACTIVE.get(chat_id)
-        if existing and time.time() - float(existing.get("created", 0)) <= VOTE_TTL_SECONDS:
+        # Ленивый prune: просроченные окна не живут дольше TTL.
+        now = time.time()
+        for key in [k for k, v in _ACTIVE.items()
+                    if now - float(v.get("created", 0)) > VOTE_TTL_SECONDS]:
+            _ACTIVE.pop(key, None)
+        if _ACTIVE.get(chat_id):
             return {"ok": False, "error": "В чате уже идёт голосование."}
-        if existing:
-            _ACTIVE.pop(chat_id, None)
 
         if target_id is None:
             if not username:
@@ -193,14 +219,14 @@ class SoberVoteService:
             "target_id": target_id,
             "target_name": target_name,
             "initiator_id": initiator_id,
-            "created": time.time(),
+            "created": now,
             "message_id": None,
             "phrase": random.choice(FUNNY_PHRASES),
             "votes_for": set(),
             "votes_against": set(),
         }
         return {"ok": True, "target_id": target_id,
-                "target_name": target_name,
+                "target_name": target_name, "created": now,
                 "phrase": _ACTIVE[chat_id]["phrase"]}
 
     def attach_message(self, chat_id: int, message_id: int) -> None:
@@ -216,8 +242,21 @@ class SoberVoteService:
         обработались вперемешку на event loop. Состояние реакции
         авторитетно: переключение переносит голос, снятие — снимает.
         """
-        vote = active_vote(chat_id)
-        if not vote or vote.get("message_id") != message_id:
+        vote = _ACTIVE.get(chat_id)
+        if vote is not None and \
+                time.time() - float(vote.get("created", 0)) > VOTE_TTL_SECONDS:
+            # Просроченное окно закрывается визуально: первая реакция
+            # после TTL показывает «время вышло» и снимает окно.
+            _ACTIVE.pop(chat_id, None)
+            if vote.get("message_id") == message_id:
+                return {"ok": False, "code": "expired",
+                        "counts": {"for": len(vote["votes_for"]),
+                                   "against": len(vote["votes_against"])},
+                        "phrase": vote["phrase"],
+                        "target_id": vote["target_id"],
+                        "target_name": vote["target_name"]}
+            return {"ok": False, "code": "stale"}
+        if vote is None or vote.get("message_id") != message_id:
             return {"ok": False, "code": "stale"}
         if user is None or getattr(user, "is_bot", False):
             # Анонимальные реакции и боты не участвуют.
@@ -252,6 +291,7 @@ class SoberVoteService:
 
         result = {"ok": True, "changed": changed, "counts": counts,
                   "resolved": resolved, "phrase": vote["phrase"],
+                  "created": vote["created"],
                   "target_id": vote["target_id"],
                   "target_name": vote["target_name"]}
         if resolved == "against":
