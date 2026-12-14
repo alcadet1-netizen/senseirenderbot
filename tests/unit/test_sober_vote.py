@@ -309,6 +309,56 @@ async def test_callback_alerts_target_and_double_vote():
     assert "уже голосовал" in voter_cb.answer.await_args.args[0]
 
 
+# ——— Одно окно, без спама ————————————————————————————————————
+
+@pytest.mark.asyncio
+async def test_second_command_keeps_single_window_without_extra_messages():
+    """Повторный вызов не создаёт второе окно и не шлёт лишних ответов."""
+    container = NS(
+        mongo_client=NS(database=NS(users=Users())),
+        moderation_service=NS(is_muted=AsyncMock(return_value=False),
+                              mute_user=AsyncMock(return_value={"success": True})))
+    first = group_msg(reply=reply_to(NS(
+        id=7, is_bot=False, full_name="Цель", username="target")))
+    await trigger_sober_vote(first, container)
+    assert first.answer.await_count == 1  # ровно одно окно-уведомление
+    window = sv._ACTIVE[first.chat.id]
+    assert window["message_id"] == 77
+
+    # Вторая команда в тот же чат — один текст ошибки, окно прежнее.
+    second = group_msg(text="сенсей вытрезвитель @other")
+    await trigger_sober_vote(second, container)
+    assert second.answer.await_count == 1
+    assert "уже идёт" in second.answer.await_args.args[0]
+    assert sv._ACTIVE[first.chat.id] is window
+    assert window["message_id"] == 77
+    # Первое окно не редактировалось и не дублировалось.
+    assert first.answer.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_double_click_edits_the_same_window_only_once():
+    """Двойной клик одного игрока: одно редактирование, второе — только alert."""
+    service, moderation, _ = make_service()
+    await service.start(-100500, 1, target_id=7, target_name="Цель")
+    container = NS(
+        mongo_client=NS(database=NS(users=Users())),
+        moderation_service=moderation)
+
+    def callback(voter):
+        return NS(data="sober:y", from_user=NS(id=voter),
+                  message=NS(chat=NS(id=-100500), edit_text=AsyncMock()),
+                  answer=AsyncMock())
+
+    click = callback(10)
+    await cb_sober_vote(click, container)
+    await cb_sober_vote(click, container)
+    assert click.message.edit_text.await_count == 1  # то же самое окно
+    assert click.answer.await_count == 2
+    assert "Принято" in click.answer.await_args_list[0].args[0]
+    assert "уже голосовал" in click.answer.await_args_list[1].args[0]
+
+
 # ——— Премиум-эмодзи уведомлений ————————————————————————————
 
 def test_vote_premium_emoji_ids_and_premiumize():
