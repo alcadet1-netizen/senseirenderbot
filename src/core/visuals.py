@@ -447,13 +447,20 @@ class Visuals:
     _PREMIUMIZABLE = {"🔥": "random_fire_emoji",
                       "⚠️": "random_warning_emoji",
                       "❄️": "random_cold_emoji",
-                      "🥷": "random_ninja_emoji"}
+                      "🥷": "random_ninja_emoji",
+                      "🗳": "random_vote_emoji"}
 
     @staticmethod
     def random_ninja_emoji() -> str:
         """Премиум-ниндзя из общего набора «Сенсей Мафия» (6 id)."""
         from src.domain.senseimafia.emoji import premium
         return premium("🥷")
+
+    @classmethod
+    def random_vote_emoji(cls) -> str:
+        """🗳 -> случайный премиум-эмодзи уведомления о голосовании."""
+        from src.core.constants import VOTE_EMOJI_IDS
+        return cls.random_premium_emoji(VOTE_EMOJI_IDS, "🗳")
 
     @classmethod
     def premiumize(cls, text: str) -> str:
