@@ -22,8 +22,10 @@ from src.services.sober_vote_service import (
     SOBER_PATTERN,
     SoberVoteService,
     announcement_text,
+    expired_text,
     progress_text,
     result_text,
+    timer_text,
 )
 
 TG_EMOJI_RE = re.compile(r'<tg-emoji emoji-id="(\d+)">([^<]+)</tg-emoji>')
@@ -176,6 +178,7 @@ async def test_trigger_opens_single_reaction_window_with_funny_phrase():
     assert f"{vote['phrase']}: Цель" in text
     assert "Голосуй реакциями" in text and "👍 — за" in text and "👎 — против" in text
     assert "За — 0/5" in text and "Цель не голосует" in text
+    assert "Конец голосования через ~" in text  # понятный таймер в окне
     assert TG_EMOJI_RE.search(text)
 
 
@@ -318,10 +321,14 @@ async def test_stale_and_expired_votes_are_ignored():
     assert not outcome["ok"] and outcome["code"] == "stale"
 
     await service.start(-100500, 1, target_id=7, target_name="Цель")
+    service.attach_message(-100500, 77)
     sv._ACTIVE[-100500]["created"] = time.time() - sv.VOTE_TTL_SECONDS - 1
     outcome = await service.apply_reaction(
         -100500, 77, user=NS(id=10, is_bot=False), reactions=[NS(emoji="👍")])
-    assert not outcome["ok"] and outcome["code"] == "stale"
+    # Просроченное окно закрывается с пометкой «время вышло» (снимается).
+    assert not outcome["ok"] and outcome["code"] == "expired"
+    assert outcome["counts"] == {"for": 0, "against": 0}
+    assert -100500 not in sv._ACTIVE
     # Просроченное голосование не блокирует новое.
     outcome = await service.start(-100500, 1, target_id=8, target_name="Друг")
     assert outcome["ok"]
@@ -399,21 +406,71 @@ def test_vote_premium_emoji_ids_and_premiumize():
 
 def test_notification_texts_are_html_safe_and_premiumized():
     phrase = FUNNY_PHRASES[0]
-    for text in (announcement_text("<b>Цель</b>", phrase),
-                 progress_text("<b>Цель</b>", {"for": 2, "against": 1}, phrase),
+    created = time.time()
+    for text in (announcement_text("<b>Цель</b>", phrase, created),
+                 progress_text("<b>Цель</b>", {"for": 2, "against": 1},
+                               phrase, created),
                  result_text("for", "<b>Цель</b>",
                              {"for": 5, "against": 1}, phrase),
                  result_text("against", "<b>Цель</b>",
-                             {"for": 1, "against": 5}, phrase)):
+                             {"for": 1, "against": 5}, phrase),
+                 expired_text("<b>Цель</b>", {"for": 3, "against": 1},
+                              phrase)):
         assert "&lt;b&gt;" in text
         assert "<b>Цель</b>" not in text
         assert TG_EMOJI_RE.search(text)
-    assert phrase in announcement_text("Цель", phrase)
-    assert "Голосуй реакциями" in announcement_text("Цель", phrase)
+    assert phrase in announcement_text("Цель", phrase, created)
+    assert "Голосуй реакциями" in announcement_text("Цель", phrase, created)
+    assert "Конец голосования через" in announcement_text(
+        "Цель", phrase, created)
+    assert "Конец голосования через" in progress_text(
+        "Цель", {"for": 2, "against": 1}, phrase, created)
+    assert "Время вышло" in expired_text(
+        "Цель", {"for": 3, "against": 1}, phrase)
     assert "5/5" in result_text("against", "Цель",
                                 {"for": 1, "against": 5}, phrase)
     assert "на 5 часов" in result_text("for", "Цель",
                                        {"for": 5, "against": 0}, phrase)
+
+
+# ——— Таймер конца голосования ——————————————————————————————
+
+def test_timer_text_counts_down_clearly():
+    # Полные 30 минут в момент старта.
+    assert timer_text(1000.0, now=1000.0) == \
+        "⏳ Конец голосования через ~30 мин"
+    # Округление вверх: 61 секунда → «~2 мин».
+    assert timer_text(1000.0, now=1000.0 + 1739) == \
+        "⏳ Конец голосования через ~2 мин"
+    # Последняя минута — без дробей.
+    assert timer_text(1000.0, now=1000.0 + 1770) == \
+        "⏳ Конец голосования через меньше минуты"
+    # После TTL — «время вышло».
+    assert timer_text(1000.0, now=1000.0 + 1801) == "⏳ Время вышло"
+
+
+@pytest.mark.asyncio
+async def test_expired_window_closes_visibly_on_first_reaction():
+    container, moderation, users = make_container([{"id": 7}])
+    await trigger_sober_vote(
+        group_msg(reply=reply_to(NS(
+            id=7, is_bot=False, full_name="Цель"))), container)
+    sv._ACTIVE[-100500]["created"] = time.time() - sv.VOTE_TTL_SECONDS - 1
+
+    bot = NS(edit_message_text=AsyncMock())
+    await on_sober_reaction(reaction_event(10, "👍", bot=bot), container)
+
+    # Одна правка «время вышло», без мута и кулдауна, окно снято.
+    assert bot.edit_message_text.await_count == 1
+    text = bot.edit_message_text.await_args.kwargs["text"]
+    assert "Время вышло — голосование закрыто" in text
+    assert "За — 0/5" in text
+    moderation.mute_user.assert_not_awaited()
+    assert COOLDOWN_FIELD not in users.docs.get(7, {})
+    assert -100500 not in sv._ACTIVE
+    # Дальше реакция на это сообщение уходит мимо (в капчу) — фильтр молчит.
+    filt = ActiveSoberVoteFilter()
+    assert not await filt(reaction_event(11, "👍", message_id=77))
 
 
 def test_funny_phrase_pool_is_unique_and_ru():

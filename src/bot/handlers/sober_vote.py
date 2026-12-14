@@ -4,9 +4,11 @@
 - ответом на сообщение игрока: «сенсей вытрезвитель»;
 - с указанием ника: «сенсей вытрезвитель @username».
 
-Одно сообщение-уведомление со смешной фразой и подсказкой: голосуем
-реакциями на него — 👍 за, 👎 против. Бот считает реакции и редактирует
-счёт; при 5 голосах одной стороны завершает голосование. Премиум-эмодзи
+Одно сообщение-уведомление со смешной фразой, счётчиком и понятным
+таймером («Конец голосования через ~N мин»): голосуем реакциями на
+него — 👍 за, 👎 против. Бот считает реакции и редактирует счёт; при
+5 голосах одной стороны завершает голосование, по истечении TTL первая
+реакция закрывает окно с пометкой «время вышло». Премиум-эмодзи
 🗳 выбирается случайно из набора VOTE_EMOJI_IDS.
 
 Фильтр `ActiveSoberVoteFilter` пропускает ровно реакции на активное
@@ -24,8 +26,9 @@ from src.services.sober_vote_service import (
     SOBER_CALLBACK_PREFIX,
     SOBER_PATTERN,
     SoberVoteService,
-    active_vote,
     announcement_text,
+    expired_text,
+    peek_vote,
     progress_text,
     result_text,
 )
@@ -39,7 +42,9 @@ class ActiveSoberVoteFilter(BaseFilter):
     """Только реакции на сообщение активного голосования в этом чате."""
 
     async def __call__(self, event: MessageReactionUpdated) -> bool:
-        vote = active_vote(event.chat.id)
+        # Peek без снятия: просроченное окно обрабатывает сам хендлер
+        # (показывает «время вышло»), а не уходит мимо в капчу.
+        vote = peek_vote(event.chat.id)
         return bool(vote and vote.get("message_id") == event.message_id)
 
 
@@ -89,7 +94,8 @@ async def trigger_sober_vote(message: Message, container: Container):
         return
 
     sent = await message.answer(
-        announcement_text(outcome["target_name"], outcome["phrase"]),
+        announcement_text(outcome["target_name"], outcome["phrase"],
+                          outcome["created"]),
         parse_mode="HTML")
     service.attach_message(message.chat.id, sent.message_id)
 
@@ -101,16 +107,19 @@ async def on_sober_reaction(event: MessageReactionUpdated, container: Container)
     outcome = await service.apply_reaction(
         event.chat.id, event.message_id,
         user=event.user, reactions=event.new_reaction)
-    if not outcome.get("ok") or not outcome.get("changed"):
+    if outcome.get("code") == "expired":
+        text = expired_text(outcome["target_name"], outcome["counts"],
+                            outcome["phrase"])
+    elif not outcome.get("ok") or not outcome.get("changed"):
         return
-
-    counts = outcome["counts"]
-    if outcome.get("resolved"):
-        text = result_text(outcome["resolved"], outcome["target_name"],
-                           counts, outcome["phrase"])
     else:
-        text = progress_text(outcome["target_name"], counts,
-                             outcome["phrase"])
+        counts = outcome["counts"]
+        if outcome.get("resolved"):
+            text = result_text(outcome["resolved"], outcome["target_name"],
+                               counts, outcome["phrase"])
+        else:
+            text = progress_text(outcome["target_name"], counts,
+                                 outcome["phrase"], outcome["created"])
     try:
         await event.bot.edit_message_text(
             chat_id=event.chat.id, message_id=event.message_id,
