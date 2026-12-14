@@ -1,11 +1,15 @@
 """Голосование «сенсей вытрезвитель»: гонка до 5 голосов за и против.
 
 Правила (по запросу):
+- голосование идёт реакциями на одно сообщение-уведомление: 👍 — «за»,
+  👎 — «против»; бот считает реакции и принимает решение;
 - первый набравший 5 голосов побеждает: «за» отправляет игрока в
   вытрезвитель на 5 часов (его сообщения удаляются тем же механизмом,
   что и /senseimuteon), «против» запрещает начинать против него
   голосование ещё час;
-- каждый участник голосует один раз, сам участник голосовать не может.
+- участник голосует своим текущим состоянием реакции (переключение
+  переносит голос, снятие реакции снимает голос), сам участник
+  голосовать не может — его реакции не считаются.
 
 Free tier (Render + Mongo M0): активное голосование живёт in-memory —
 ни одной записи в Mongo, пока идёт голосование. Персистентно только то,
@@ -20,6 +24,7 @@ from __future__ import annotations
 import html
 import logging
 import math
+import random
 import re
 import time
 from datetime import UTC, datetime, timedelta
@@ -34,6 +39,20 @@ COOLDOWN_HOURS = 1
 VOTE_TTL_SECONDS = 30 * 60
 COOLDOWN_FIELD = "sober_vote_cooldown_until"
 SOBER_CALLBACK_PREFIX = "sober:"
+
+# Смешные фразы для шапки уведомления (по запросу).
+FUNNY_PHRASES: tuple[str, ...] = (
+    "этому телу пора спать",
+    "у этого тела нет тормозов",
+    "этот организм объявил себя выходным",
+    "тело просит эвакуацию по домам",
+    "в этом теле закончился трезвый разум",
+    "планы на вечер закончились раньше тела",
+    "организм подал заявление на подзарядку",
+    "хозяин тела снова вышел на связь без связи",
+    "внутри работает только ночная смена",
+    "тело отправлено на техобслуживание",
+)
 
 # chat_id -> активное голосование (in-memory, одно на чат).
 _ACTIVE: dict[int, dict] = {}
@@ -53,27 +72,24 @@ def reset_state() -> None:
     _COOLDOWN.clear()
 
 
-def _is_expired(vote: dict) -> bool:
-    return time.time() - float(vote.get("created", 0)) > VOTE_TTL_SECONDS
+def active_vote(chat_id: int) -> dict | None:
+    """Голосование чата; просроченное снимается лениво."""
+    vote = _ACTIVE.get(chat_id)
+    if vote and time.time() - float(vote.get("created", 0)) > VOTE_TTL_SECONDS:
+        _ACTIVE.pop(chat_id, None)
+        return None
+    return vote
 
 
-def _cooldown_until(user: dict) -> float:
-    raw = user.get(COOLDOWN_FIELD)
-    if isinstance(raw, datetime):
-        return raw.timestamp()
-    try:
-        return float(raw or 0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def vote_keyboard():
-    """Кнопки голосования; подписи — обычный текст (Bot API без entities)."""
-    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="👍 За", callback_data=f"{SOBER_CALLBACK_PREFIX}y"),
-        InlineKeyboardButton(text="👎 Против", callback_data=f"{SOBER_CALLBACK_PREFIX}n"),
-    ]])
+def side_from_reaction(reactions) -> str | None:
+    """👍 -> 'for', 👎 -> 'against', иначе None (кастом-эмодзи не считаем)."""
+    for item in reactions or []:
+        emoji = getattr(item, "emoji", None)
+        if emoji == "👍":
+            return "for"
+        if emoji == "👎":
+            return "against"
+    return None
 
 
 def _premium(text: str) -> str:
@@ -81,36 +97,40 @@ def _premium(text: str) -> str:
     return Visuals.premiumize(text)
 
 
-def announcement_text(target_name: str) -> str:
+def announcement_text(target_name: str, phrase: str) -> str:
     safe = html.escape(target_name)
     return _premium(
-        f"🗳 Голосование за вытрезвитель: {safe}\n"
+        f"🗳 {html.escape(phrase)}: {safe}\n"
         f"За — 0/{VOTES_REQUIRED} · Против — 0/{VOTES_REQUIRED}\n"
-        f"Голосовать может каждый, кроме {safe}."
+        f"Голосуй реакциями: 👍 — за, 👎 — против. "
+        f"{safe} не голосует."
     )
 
 
-def progress_text(target_name: str, counts: dict) -> str:
+def progress_text(target_name: str, counts: dict, phrase: str) -> str:
     safe = html.escape(target_name)
     return _premium(
-        f"🗳 Голосование за вытрезвитель: {safe}\n"
+        f"🗳 {html.escape(phrase)}: {safe}\n"
         f"За — {counts['for']}/{VOTES_REQUIRED} · "
-        f"Против — {counts['against']}/{VOTES_REQUIRED}"
+        f"Против — {counts['against']}/{VOTES_REQUIRED}\n"
+        f"Голосуй реакциями: 👍 — за, 👎 — против."
     )
 
 
-def result_text(resolved: str, target_name: str) -> str:
+def result_text(resolved: str, target_name: str, counts: dict,
+                phrase: str) -> str:
     safe = html.escape(target_name)
+    head = _premium(
+        f"🗳 {html.escape(phrase)}: {safe}\n"
+        f"За — {counts['for']}/{VOTES_REQUIRED} · "
+        f"Против — {counts['against']}/{VOTES_REQUIRED}")
     if resolved == "for":
-        return _premium(
-            f"🗳 {safe} — в вытрезвителе на {SOBER_HOURS} часов.\n"
-            "Его сообщения, картинки и стикеры будут удаляться."
-        )
-    return _premium(
-        f"🗳 Голосование за вытрезвитель: {safe} — не прошло.\n"
-        f"Против — {VOTES_REQUIRED}/{VOTES_REQUIRED}. "
-        f"Ещё час {safe} нельзя отправлять на голосование."
-    )
+        return head + (
+            f"\n✅ {safe} — в вытрезвителе на {SOBER_HOURS} часов. "
+            "Его сообщения, картинки и стикеры будут удаляться.")
+    return head + (
+        f"\n❌ Голосование не прошло. Ещё час {safe} нельзя "
+        "отправлять на голосование.")
 
 
 class SoberVoteService:
@@ -136,7 +156,7 @@ class SoberVoteService:
                     target_name: str | None = None,
                     username: str | None = None) -> dict:
         existing = _ACTIVE.get(chat_id)
-        if existing and not _is_expired(existing):
+        if existing and time.time() - float(existing.get("created", 0)) <= VOTE_TTL_SECONDS:
             return {"ok": False, "error": "В чате уже идёт голосование."}
         if existing:
             _ACTIVE.pop(chat_id, None)
@@ -175,46 +195,65 @@ class SoberVoteService:
             "initiator_id": initiator_id,
             "created": time.time(),
             "message_id": None,
+            "phrase": random.choice(FUNNY_PHRASES),
             "votes_for": set(),
             "votes_against": set(),
         }
-        return {"ok": True, "target_id": target_id, "target_name": target_name}
+        return {"ok": True, "target_id": target_id,
+                "target_name": target_name,
+                "phrase": _ACTIVE[chat_id]["phrase"]}
 
     def attach_message(self, chat_id: int, message_id: int) -> None:
         vote = _ACTIVE.get(chat_id)
         if vote:
             vote["message_id"] = message_id
 
-    async def cast(self, chat_id: int, voter_id: int, side: str) -> dict:
-        """Принять голос. Мутация состояния — до первого await, чтобы два
-        одновременных клика не обработались вперемешку на event loop."""
-        vote = _ACTIVE.get(chat_id)
-        if not vote or _is_expired(vote):
-            _ACTIVE.pop(chat_id, None)
-            return {"ok": False, "code": "stale", "error":
-                    "Голосование уже завершено или устарело."}
-        if voter_id == vote["target_id"]:
-            return {"ok": False, "code": "target", "error":
-                    "Ты — участник голосования и голосовать не можешь."}
-        if voter_id in vote["votes_for"] or voter_id in vote["votes_against"]:
-            return {"ok": False, "code": "voted", "error":
-                    "Ты уже голосовал в этом голосовании."}
+    async def apply_reaction(self, chat_id: int, message_id: int, *,
+                             user, reactions) -> dict:
+        """Счесть реакцию пользователя по текущему состоянию сообщения.
 
+        Мутация — до первого await, чтобы два одновременных обновления не
+        обработались вперемешку на event loop. Состояние реакции
+        авторитетно: переключение переносит голос, снятие — снимает.
+        """
+        vote = active_vote(chat_id)
+        if not vote or vote.get("message_id") != message_id:
+            return {"ok": False, "code": "stale"}
+        if user is None or getattr(user, "is_bot", False):
+            # Анонимальные реакции и боты не участвуют.
+            return {"ok": False, "code": "ignored"}
+        if user.id == vote["target_id"]:
+            # Реакция цели видна в чате, но в подсчёт не идёт.
+            return {"ok": False, "code": "target"}
+
+        side = side_from_reaction(reactions)
+        before = (user.id in vote["votes_for"],
+                  user.id in vote["votes_against"])
+        # Одна реакция у пользователя: сначала убираем из обоих наборов.
+        vote["votes_for"].discard(user.id)
+        vote["votes_against"].discard(user.id)
         if side == "for":
-            vote["votes_for"].add(voter_id)
-        else:
-            vote["votes_against"].add(voter_id)
+            vote["votes_for"].add(user.id)
+        elif side == "against":
+            vote["votes_against"].add(user.id)
+        after = (user.id in vote["votes_for"],
+                 user.id in vote["votes_against"])
         counts = {"for": len(vote["votes_for"]),
                   "against": len(vote["votes_against"])}
+        # Пустая/чужая реакция (❤️ и т.п.) не меняет состав — не редактируем.
+        changed = before != after
         resolved = None
-        if counts[side] >= VOTES_REQUIRED:
-            resolved = side
+        if counts["for"] >= VOTES_REQUIRED:
+            resolved = "for"
+        elif counts["against"] >= VOTES_REQUIRED:
+            resolved = "against"
+        if resolved:
             _ACTIVE.pop(chat_id, None)
 
-        result = {"ok": True, "counts": counts, "resolved": resolved,
+        result = {"ok": True, "changed": changed, "counts": counts,
+                  "resolved": resolved, "phrase": vote["phrase"],
                   "target_id": vote["target_id"],
                   "target_name": vote["target_name"]}
-        # Побочные эффекты — после фиксации результата, до ответа игроку.
         if resolved == "against":
             await self._apply_cooldown(vote["target_id"])
         elif resolved == "for":
@@ -248,3 +287,13 @@ class SoberVoteService:
             # Голосование уже решено; мьют повторим при следующем случае.
             logger.warning("Sober mute failed user=%s", target_id,
                            exc_info=True)
+
+
+def _cooldown_until(user: dict) -> float:
+    raw = user.get(COOLDOWN_FIELD)
+    if isinstance(raw, datetime):
+        return raw.timestamp()
+    try:
+        return float(raw or 0)
+    except (TypeError, ValueError):
+        return 0.0
