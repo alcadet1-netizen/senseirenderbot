@@ -1,41 +1,53 @@
-"""«Сенсей вытрезвитель»: голосование в чате по reply или @username.
+"""«Сенсей вытрезвитель»: голосование реакциями в чате.
 
 Формы вызова (без слэша, как другие триггеры «сенсей …»):
 - ответом на сообщение игрока: «сенсей вытрезвитель»;
 - с указанием ника: «сенсей вытрезвитель @username».
 
-Кнопки голосования редактируют сообщение-уведомление; премиум-эмодзи
-🗳 в уведомлениях выбирается случайно из набора VOTE_EMOJI_IDS.
+Одно сообщение-уведомление со смешной фразой и подсказкой: голосуем
+реакциями на него — 👍 за, 👎 против. Бот считает реакции и редактирует
+счёт; при 5 голосах одной стороны завершает голосование. Премиум-эмодзи
+🗳 выбирается случайно из набора VOTE_EMOJI_IDS.
+
+Фильтр `ActiveSoberVoteFilter` пропускает ровно реакции на активное
+окно голосования — остальные (включая капчу) идут своим хендлерам.
 """
 import logging
 
 from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import CallbackQuery, Message
+from aiogram.filters import BaseFilter
+from aiogram.types import CallbackQuery, Message, MessageReactionUpdated
 
 from src.core.container import Container
 from src.services.sober_vote_service import (
     SOBER_CALLBACK_PREFIX,
     SOBER_PATTERN,
     SoberVoteService,
+    active_vote,
     announcement_text,
     progress_text,
     result_text,
-    vote_keyboard,
 )
 
 logger = logging.getLogger(__name__)
 
 router = Router(name="sober_vote")
 
-_SIDE_BY_DATA = {"y": "for", "n": "against"}
+
+class ActiveSoberVoteFilter(BaseFilter):
+    """Только реакции на сообщение активного голосования в этом чате."""
+
+    async def __call__(self, event: MessageReactionUpdated) -> bool:
+        vote = active_vote(event.chat.id)
+        return bool(vote and vote.get("message_id") == event.message_id)
 
 
 async def _answer(callback: CallbackQuery, text: str, alert: bool = False) -> None:
     try:
         await callback.answer(text, show_alert=alert)
     except TelegramBadRequest:
-        # Просроченное подтверждение не должно ломать голосование.
+        # Просроченное подтверждение не должно ломать обработку.
         pass
 
 
@@ -77,43 +89,40 @@ async def trigger_sober_vote(message: Message, container: Container):
         return
 
     sent = await message.answer(
-        announcement_text(outcome["target_name"]),
-        parse_mode="HTML", reply_markup=vote_keyboard())
+        announcement_text(outcome["target_name"], outcome["phrase"]),
+        parse_mode="HTML")
     service.attach_message(message.chat.id, sent.message_id)
 
 
-@router.callback_query(F.data.startswith(SOBER_CALLBACK_PREFIX))
-async def cb_sober_vote(callback: CallbackQuery, container: Container):
-    """Голос «за»/«против» в сообщении-уведомлении."""
-    if not callback.message:
-        await _answer(callback, "")
-        return
-    side = _SIDE_BY_DATA.get(callback.data.split(":", 1)[1])
-    if side is None:
-        await _answer(callback, "")
-        return
-
+@router.message_reaction(ActiveSoberVoteFilter())
+async def on_sober_reaction(event: MessageReactionUpdated, container: Container):
+    """Считает реакции 👍/👎 на окно голосования и редактирует счёт."""
     service = SoberVoteService(container)
-    outcome = await service.cast(
-        callback.message.chat.id, callback.from_user.id, side)
-    if not outcome.get("ok"):
-        # Цель и повторный голос — с предупреждением; устаревшее — без.
-        await _answer(callback, outcome["error"],
-                      alert=outcome.get("code") in ("target", "voted"))
+    outcome = await service.apply_reaction(
+        event.chat.id, event.message_id,
+        user=event.user, reactions=event.new_reaction)
+    if not outcome.get("ok") or not outcome.get("changed"):
         return
 
     counts = outcome["counts"]
     if outcome.get("resolved"):
-        text = result_text(outcome["resolved"], outcome["target_name"])
+        text = result_text(outcome["resolved"], outcome["target_name"],
+                           counts, outcome["phrase"])
     else:
-        text = progress_text(outcome["target_name"], counts)
+        text = progress_text(outcome["target_name"], counts,
+                             outcome["phrase"])
     try:
-        await callback.message.edit_text(text, parse_mode="HTML")
+        await event.bot.edit_message_text(
+            chat_id=event.chat.id, message_id=event.message_id,
+            text=text, parse_mode="HTML")
     except TelegramBadRequest:
         # Сообщение удалено — голосование уже зафиксировано в сервисе.
-        logger.debug("Sober vote message edit failed chat=%s",
-                     callback.message.chat.id)
-    await _answer(
-        callback,
-        "Голосование завершено" if outcome.get("resolved")
-        else f"Принято: {counts['for']}/5 за · {counts['against']}/5 против")
+        logger.debug("Sober vote reaction edit failed chat=%s",
+                     event.chat.id)
+
+
+@router.callback_query(F.data.startswith(SOBER_CALLBACK_PREFIX))
+async def cb_sober_vote_legacy(callback: CallbackQuery):
+    """Кнопки старых окон голосования: подсказка, что голосуем реакциями."""
+    await _answer(callback, "Голосуй реакциями на сообщение: "
+                            "👍 — за, 👎 — против.", alert=True)

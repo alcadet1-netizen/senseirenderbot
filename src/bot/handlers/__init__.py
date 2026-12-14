@@ -49,6 +49,12 @@ def setup_routers() -> Router:
     # Service messages about joins must not be consumed by general text routers.
     main_router.include_router(events_router)
 
+    # Голосование «сенсей вытрезвитель» — до капчи: окно голосования
+    # перехватывает только реакции на своё сообщение (ActiveSoberVoteFilter),
+    # остальные реакции уходят капче, а текст команды — общим триггерам ниже.
+    from src.bot.handlers.sober_vote import router as sober_vote_router
+    main_router.include_router(sober_vote_router)
+
     # Капча: её кнопки и обновления реакций должны обрабатываться раньше
     # остальных роутеров, чтобы не зависеть от чужого фильтра по тексту.
     main_router.include_router(captcha_router)
@@ -101,10 +107,6 @@ def setup_routers() -> Router:
     main_router.include_router(referral_router)
 
     # 4. Callbacks и триггеры (низкий приоритет, отрабатывают последними)
-    # Голосование «сенсей вытрезвитель» — до триггеров, чтобы его текст
-    # не схватывался общим триггером «сенсей».
-    from src.bot.handlers.sober_vote import router as sober_vote_router
-    main_router.include_router(sober_vote_router)
     main_router.include_router(callbacks_router)
     main_router.include_router(triggers_router)
 

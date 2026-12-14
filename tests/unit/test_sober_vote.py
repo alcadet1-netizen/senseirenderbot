@@ -1,4 +1,4 @@
-"""Сенсей вытрезвитель: голосование 5/5, вытрезвитель, кулдаун, премиум-эмодзи."""
+"""Сенсей вытрезвитель: голосование реакциями, вытрезвитель, кулдаун."""
 import re
 import time
 from datetime import UTC, datetime, timedelta
@@ -7,12 +7,18 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.bot.handlers.sober_vote import cb_sober_vote, trigger_sober_vote
+from src.bot.handlers.sober_vote import (
+    ActiveSoberVoteFilter,
+    cb_sober_vote_legacy,
+    on_sober_reaction,
+    trigger_sober_vote,
+)
 from src.core.constants import VOTE_EMOJI_IDS
 from src.core.visuals import Visuals
 from src.services import sober_vote_service as sv
 from src.services.sober_vote_service import (
     COOLDOWN_FIELD,
+    FUNNY_PHRASES,
     SOBER_PATTERN,
     SoberVoteService,
     announcement_text,
@@ -90,6 +96,14 @@ def make_service(docs=(), muted=False):
     return SoberVoteService(container), moderation, users
 
 
+def make_container(docs=(), muted=False):
+    _, moderation, users = make_service(docs, muted)
+    container = NS(
+        mongo_client=NS(database=NS(users=users)),
+        moderation_service=moderation)
+    return container, moderation, users
+
+
 def group_msg(text="сенсей вытрезвитель", reply=None, chat_type="group"):
     return NS(
         text=text,
@@ -102,6 +116,17 @@ def group_msg(text="сенсей вытрезвитель", reply=None, chat_typ
 
 def reply_to(user):
     return NS(from_user=user, sender_chat=None)
+
+
+def reaction_event(user_id, emoji="👍", chat_id=-100500, message_id=77,
+                   bot=None):
+    return NS(
+        chat=NS(id=chat_id),
+        message_id=message_id,
+        user=(NS(id=user_id, is_bot=False) if user_id is not None else None),
+        new_reaction=([NS(emoji=emoji)] if emoji else []),
+        bot=bot or NS(edit_message_text=AsyncMock()),
+    )
 
 
 # ——— Триггер ————————————————————————————————————————————————
@@ -133,23 +158,25 @@ async def test_trigger_without_target_shows_hint():
 
 
 @pytest.mark.asyncio
-async def test_trigger_starts_vote_from_reply_with_premium_notice():
+async def test_trigger_opens_single_reaction_window_with_funny_phrase():
     message = group_msg(reply=reply_to(NS(
         id=7, is_bot=False, full_name="Цель", username="target")))
-    await trigger_sober_vote(
-        message,
-        NS(mongo_client=NS(database=NS(users=Users())),
-           moderation_service=NS(is_muted=AsyncMock(return_value=False),
-                                 mute_user=AsyncMock())))
+    container, _, _ = make_container()
+    await trigger_sober_vote(message, container)
+
     vote = sv._ACTIVE.get(message.chat.id)
     assert vote and vote["target_id"] == 7 and vote["message_id"] == 77
+    assert vote["phrase"] in FUNNY_PHRASES
+
     sent = message.answer.await_args
+    assert message.answer.await_count == 1  # одно окно
     assert sent.kwargs["parse_mode"] == "HTML"
-    markup = sent.kwargs["reply_markup"]
-    assert [b.callback_data for b in markup.inline_keyboard[0]] == [
-        "sober:y", "sober:n"]
-    assert TG_EMOJI_RE.search(sent.args[0])
-    assert "0/5" in sent.args[0]
+    assert "reply_markup" not in sent.kwargs  # голосуем реакциями, не кнопками
+    text = sent.args[0]
+    assert f"{vote['phrase']}: Цель" in text
+    assert "Голосуй реакциями" in text and "👍 — за" in text and "👎 — против" in text
+    assert "За — 0/5" in text and "Цель не голосует" in text
+    assert TG_EMOJI_RE.search(text)
 
 
 @pytest.mark.asyncio
@@ -159,7 +186,6 @@ async def test_trigger_resolves_username_and_rejects_duplicates():
     service, _, _ = make_service(docs)
     outcome = await service.start(-100500, 1, username="target")
     assert outcome["ok"] and outcome["target_id"] == 7
-    # В чате уже идёт голосование.
     outcome = await service.start(-100500, 1, username="other")
     assert not outcome["ok"] and "уже идёт" in outcome["error"]
 
@@ -179,187 +205,184 @@ async def test_start_guards_self_muted_and_missing_user():
     assert not outcome["ok"] and "не найден" in outcome["error"]
 
 
-# ——— Голосование ————————————————————————————————————————————
+# ——— Реакции: подсчёт и решения —————————————————————————————
 
 @pytest.mark.asyncio
-async def test_five_for_sends_target_to_sober_for_five_hours():
-    service, moderation, _ = make_service()
-    await service.start(-100500, 1, target_id=7, target_name="Цель")
-    result = None
+async def test_five_likes_send_target_to_sober_for_five_hours():
+    container, moderation, _ = make_container()
+    await trigger_sober_vote(
+        group_msg(reply=reply_to(NS(
+            id=7, is_bot=False, full_name="Цель"))), container)
+
+    bot = NS(edit_message_text=AsyncMock())
     for voter in (10, 11, 12, 13, 14):
-        result = await service.cast(-100500, voter, "for")
-    assert result["resolved"] == "for"
-    assert result["counts"] == {"for": 5, "against": 0}
-    # Голосование снято, кулдаун не ставился.
+        event = reaction_event(voter, "👍", bot=bot)
+        await on_sober_reaction(event, container)
+
+    # Четыре прогресс-редактирования и одно итоговое — то же окно.
+    assert bot.edit_message_text.await_count == 5
+    final = bot.edit_message_text.await_args.kwargs["text"]
+    assert "вытрезвителе на 5 часов" in final
+    assert "За — 5/5" in final
+    assert TG_EMOJI_RE.search(final)
     assert -100500 not in sv._ACTIVE
     moderation.mute_user.assert_awaited_once()
-    args = moderation.mute_user.await_args
-    assert args.args[0] == 7
-    until = kwargs_until(args)
+    until = moderation.mute_user.await_args.kwargs["until"]
     assert abs(until - datetime.now(UTC)
                - timedelta(hours=5)).total_seconds() < 10
 
 
-def kwargs_until(args):
-    return args.kwargs["until"]
-
-
 @pytest.mark.asyncio
-async def test_five_against_sets_one_hour_cooldown():
-    service, _, users = make_service([{"id": 7, "username": "target"}])
-    await service.start(-100500, 1, target_id=7, target_name="Цель")
-    result = None
-    for voter in (10, 11, 12, 13, 14):
-        result = await service.cast(-100500, voter, "against")
-    assert result["resolved"] == "against"
-    assert -100500 not in sv._ACTIVE
+async def test_five_dislikes_set_one_hour_cooldown():
+    container, moderation, users = make_container([{"id": 7}])
+    await trigger_sober_vote(
+        group_msg(reply=reply_to(NS(
+            id=7, is_bot=False, full_name="Цель"))), container)
 
+    bot = NS(edit_message_text=AsyncMock())
+    for voter in (10, 11, 12, 13, 14):
+        await on_sober_reaction(reaction_event(voter, "👎", bot=bot), container)
+
+    final = bot.edit_message_text.await_args.kwargs["text"]
+    assert "не прошло" in final and "Против — 5/5" in final
+    moderation.mute_user.assert_not_awaited()
     stored = users.docs[7][COOLDOWN_FIELD]
     assert isinstance(stored, datetime)
     assert abs(stored - datetime.now(UTC)
                - timedelta(hours=1)).total_seconds() < 10
-    # Новое голосование против того же игрока — перерыв.
-    outcome = await service.start(-100500, 1, target_id=7, target_name="Цель")
+    # Перерыв: новое голосование против него не открывается.
+    outcome = await SoberVoteService(container).start(
+        -100500, 1, target_id=7, target_name="Цель")
     assert not outcome["ok"] and "Перерыв" in outcome["error"]
 
 
 @pytest.mark.asyncio
-async def test_target_cannot_vote_and_each_user_votes_once():
-    service, _, _ = make_service()
-    await service.start(-100500, 1, target_id=7, target_name="Цель")
-    outcome = await service.cast(-100500, 7, "for")
-    assert not outcome["ok"] and outcome["code"] == "target"
-    outcome = await service.cast(-100500, 10, "for")
-    assert outcome["ok"]
-    outcome = await service.cast(-100500, 10, "against")
-    assert not outcome["ok"] and outcome["code"] == "voted"
+async def test_switching_and_removing_reactions_moves_the_vote():
+    container, _, _ = make_container()
+    await trigger_sober_vote(
+        group_msg(reply=reply_to(NS(
+            id=7, is_bot=False, full_name="Цель"))), container)
+    service = SoberVoteService(container)
+    vote = sv._ACTIVE[-100500]
+
+    await service.apply_reaction(-100500, 77, user=NS(id=10, is_bot=False),
+                                 reactions=[NS(emoji="👍")])
+    await service.apply_reaction(-100500, 77, user=NS(id=11, is_bot=False),
+                                 reactions=[NS(emoji="👍")])
+    assert len(vote["votes_for"]) == 2 and not vote["votes_against"]
+
+    # 10 переключается на 👎: голос переносится.
+    outcome = await service.apply_reaction(
+        -100500, 77, user=NS(id=10, is_bot=False),
+        reactions=[NS(emoji="👎")])
+    assert outcome["counts"] == {"for": 1, "against": 1}
+
+    # 11 снимает реакцию: голос исчезает.
+    outcome = await service.apply_reaction(
+        -100500, 77, user=NS(id=11, is_bot=False), reactions=[])
+    assert outcome["counts"] == {"for": 0, "against": 1}
+    assert outcome["changed"] is True
 
 
 @pytest.mark.asyncio
-async def test_stale_and_expired_votes_are_rejected():
-    service, _, _ = make_service()
-    outcome = await service.cast(-100500, 10, "for")
+async def test_target_odd_and_anonymous_reactions_are_ignored():
+    container, _, _ = make_container()
+    await trigger_sober_vote(
+        group_msg(reply=reply_to(NS(
+            id=7, is_bot=False, full_name="Цель"))), container)
+    service = SoberVoteService(container)
+    vote = sv._ACTIVE[-100500]
+
+    outcome = await service.apply_reaction(
+        -100500, 77, user=NS(id=7, is_bot=False), reactions=[NS(emoji="👍")])
+    assert not outcome["ok"] and outcome["code"] == "target"
+    outcome = await service.apply_reaction(
+        -100500, 77, user=None, reactions=[NS(emoji="👍")])
+    assert not outcome["ok"] and outcome["code"] == "ignored"
+    outcome = await service.apply_reaction(
+        -100500, 77, user=NS(id=12, is_bot=True), reactions=[NS(emoji="👍")])
+    assert not outcome["ok"] and outcome["code"] == "ignored"
+    # Чужая реакция не меняет состав и не требует редактирования.
+    outcome = await service.apply_reaction(
+        -100500, 77, user=NS(id=13, is_bot=False), reactions=[NS(emoji="❤")])
+    assert outcome["ok"] and outcome["changed"] is False
+    assert not vote["votes_for"] and not vote["votes_against"]
+
+
+@pytest.mark.asyncio
+async def test_stale_and_expired_votes_are_ignored():
+    container, _, _ = make_container()
+    service = SoberVoteService(container)
+    outcome = await service.apply_reaction(
+        -100500, 77, user=NS(id=10, is_bot=False), reactions=[NS(emoji="👍")])
     assert not outcome["ok"] and outcome["code"] == "stale"
 
     await service.start(-100500, 1, target_id=7, target_name="Цель")
     sv._ACTIVE[-100500]["created"] = time.time() - sv.VOTE_TTL_SECONDS - 1
-    outcome = await service.cast(-100500, 10, "for")
+    outcome = await service.apply_reaction(
+        -100500, 77, user=NS(id=10, is_bot=False), reactions=[NS(emoji="👍")])
     assert not outcome["ok"] and outcome["code"] == "stale"
     # Просроченное голосование не блокирует новое.
     outcome = await service.start(-100500, 1, target_id=8, target_name="Друг")
     assert outcome["ok"]
 
 
-# ——— Callback ———————————————————————————————————————————————
+# ——— Фильтр: чужие реакции уходят своим хендлерам (капче) —————
 
 @pytest.mark.asyncio
-async def test_callback_counts_progress_and_completes_vote():
-    service, moderation, _ = make_service()
-    await service.start(-100500, 1, target_id=7, target_name="Цель")
+async def test_filter_matches_only_the_active_window():
+    filt = ActiveSoberVoteFilter()
+    # Голосований нет — фильтр пропускает апдейт дальше (капча).
+    assert not await filt(reaction_event(10, "👍", message_id=1))
 
-    def callback(voter, data="sober:y"):
-        return NS(
-            data=data,
-            from_user=NS(id=voter),
-            message=NS(chat=NS(id=-100500), edit_text=AsyncMock()),
-            answer=AsyncMock())
+    container, _, _ = make_container()
+    await trigger_sober_vote(
+        group_msg(reply=reply_to(NS(
+            id=7, is_bot=False, full_name="Цель"))), container)
+    assert await filt(reaction_event(10, "👍", message_id=77))
+    assert not await filt(reaction_event(10, "👍", message_id=1))  # сообщение капчи
+    assert not await filt(reaction_event(10, "👍", chat_id=-777, message_id=77))
 
-    container = NS(
-        mongo_client=NS(database=NS(users=Users())),
-        moderation_service=moderation)
-
-    first = callback(10)
-    await cb_sober_vote(first, container)
-    assert "Принято: 1/5" in first.answer.await_args.args[0]
-    assert TG_EMOJI_RE.search(first.message.edit_text.await_args.args[0])
-
-    for voter in (11, 12, 13):
-        await cb_sober_vote(callback(voter), container)
-    last = callback(14)
-    await cb_sober_vote(last, container)
-    text = last.message.edit_text.await_args.args[0]
-    assert "вытрезвителе на 5 часов" in text
-    assert TG_EMOJI_RE.search(text)
-    assert "Голосование завершено" in last.answer.await_args.args[0]
-    moderation.mute_user.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_callback_alerts_target_and_double_vote():
-    service, _, _ = make_service()
-    await service.start(-100500, 1, target_id=7, target_name="Цель")
-    container = NS(
-        mongo_client=NS(database=NS(users=Users())),
-        moderation_service=NS(is_muted=AsyncMock(return_value=False),
-                              mute_user=AsyncMock(return_value={"success": True})))
-
-    def callback(voter):
-        return NS(data="sober:y", from_user=NS(id=voter),
-                  message=NS(chat=NS(id=-100500), edit_text=AsyncMock()),
-                  answer=AsyncMock())
-
-    target_cb = callback(7)
-    await cb_sober_vote(target_cb, container)
-    assert target_cb.answer.await_args.kwargs.get("show_alert") is True
-    assert "голосовать не можешь" in target_cb.answer.await_args.args[0]
-
-    voter_cb = callback(10)
-    await cb_sober_vote(voter_cb, container)
-    await cb_sober_vote(voter_cb, container)
-    assert "уже голосовал" in voter_cb.answer.await_args.args[0]
+    # После завершения фильтр снова пропускает — окно снято.
+    for voter in (10, 11, 12, 13, 14):
+        await SoberVoteService(container).apply_reaction(
+            -100500, 77, user=NS(id=voter, is_bot=False),
+            reactions=[NS(emoji="👎")])
+    assert not await filt(reaction_event(15, "👍", message_id=77))
 
 
 # ——— Одно окно, без спама ————————————————————————————————————
 
 @pytest.mark.asyncio
 async def test_second_command_keeps_single_window_without_extra_messages():
-    """Повторный вызов не создаёт второе окно и не шлёт лишних ответов."""
-    container = NS(
-        mongo_client=NS(database=NS(users=Users())),
-        moderation_service=NS(is_muted=AsyncMock(return_value=False),
-                              mute_user=AsyncMock(return_value={"success": True})))
+    container, _, _ = make_container()
     first = group_msg(reply=reply_to(NS(
         id=7, is_bot=False, full_name="Цель", username="target")))
     await trigger_sober_vote(first, container)
-    assert first.answer.await_count == 1  # ровно одно окно-уведомление
+    assert first.answer.await_count == 1
     window = sv._ACTIVE[first.chat.id]
     assert window["message_id"] == 77
 
-    # Вторая команда в тот же чат — один текст ошибки, окно прежнее.
     second = group_msg(text="сенсей вытрезвитель @other")
     await trigger_sober_vote(second, container)
     assert second.answer.await_count == 1
     assert "уже идёт" in second.answer.await_args.args[0]
     assert sv._ACTIVE[first.chat.id] is window
     assert window["message_id"] == 77
-    # Первое окно не редактировалось и не дублировалось.
     assert first.answer.await_count == 1
 
 
+# ——— Legacy-кнопки старых окон ———————————————————————————————
+
 @pytest.mark.asyncio
-async def test_double_click_edits_the_same_window_only_once():
-    """Двойной клик одного игрока: одно редактирование, второе — только alert."""
-    service, moderation, _ = make_service()
-    await service.start(-100500, 1, target_id=7, target_name="Цель")
-    container = NS(
-        mongo_client=NS(database=NS(users=Users())),
-        moderation_service=moderation)
-
-    def callback(voter):
-        return NS(data="sober:y", from_user=NS(id=voter),
-                  message=NS(chat=NS(id=-100500), edit_text=AsyncMock()),
-                  answer=AsyncMock())
-
-    click = callback(10)
-    await cb_sober_vote(click, container)
-    await cb_sober_vote(click, container)
-    assert click.message.edit_text.await_count == 1  # то же самое окно
-    assert click.answer.await_count == 2
-    assert "Принято" in click.answer.await_args_list[0].args[0]
-    assert "уже голосовал" in click.answer.await_args_list[1].args[0]
+async def test_legacy_button_callback_points_to_reactions():
+    callback = NS(data="sober:y", answer=AsyncMock())
+    await cb_sober_vote_legacy(callback)
+    assert "реакциями" in callback.answer.await_args.args[0]
+    assert callback.answer.await_args.kwargs.get("show_alert") is True
 
 
-# ——— Премиум-эмодзи уведомлений ————————————————————————————
+# ——— Премиум-эмодзи и тексты —————————————————————————————————
 
 def test_vote_premium_emoji_ids_and_premiumize():
     assert len(VOTE_EMOJI_IDS) == 6
@@ -375,12 +398,25 @@ def test_vote_premium_emoji_ids_and_premiumize():
 
 
 def test_notification_texts_are_html_safe_and_premiumized():
-    for text in (announcement_text("<b>Цель</b>"),
-                 progress_text("<b>Цель</b>", {"for": 2, "against": 1}),
-                 result_text("for", "<b>Цель</b>"),
-                 result_text("against", "<b>Цель</b>")):
+    phrase = FUNNY_PHRASES[0]
+    for text in (announcement_text("<b>Цель</b>", phrase),
+                 progress_text("<b>Цель</b>", {"for": 2, "against": 1}, phrase),
+                 result_text("for", "<b>Цель</b>",
+                             {"for": 5, "against": 1}, phrase),
+                 result_text("against", "<b>Цель</b>",
+                             {"for": 1, "against": 5}, phrase)):
         assert "&lt;b&gt;" in text
         assert "<b>Цель</b>" not in text
         assert TG_EMOJI_RE.search(text)
-    assert "5/5" in result_text("against", "Цель")
-    assert "на 5 часов" in result_text("for", "Цель")
+    assert phrase in announcement_text("Цель", phrase)
+    assert "Голосуй реакциями" in announcement_text("Цель", phrase)
+    assert "5/5" in result_text("against", "Цель",
+                                {"for": 1, "against": 5}, phrase)
+    assert "на 5 часов" in result_text("for", "Цель",
+                                       {"for": 5, "against": 0}, phrase)
+
+
+def test_funny_phrase_pool_is_unique_and_ru():
+    assert len(FUNNY_PHRASES) >= 8
+    assert len(set(FUNNY_PHRASES)) == len(FUNNY_PHRASES)
+    assert "этому телу пора спать" in FUNNY_PHRASES
