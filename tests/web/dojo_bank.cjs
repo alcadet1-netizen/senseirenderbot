@@ -14,12 +14,22 @@ const context = {$, document: {querySelectorAll: () => milestones}, Math, Number
   t: (s, vars = {}) => s.replace(/\{(\w+)\}/g, (_, k) => vars[k]), initData: () => 'signed',
   showToast() {}, api: () => new Promise((resolve, reject) => { resolveApi = {resolve, reject}; })};
 vm.createContext(context);
-vm.runInContext('let bank = null, bankBusy = false, bankRefreshQueued = false, bankLoadFailed = false;\n' + source.slice(start, end) + '\nthis.renderBank = renderBank; this.loadBank = loadBank; this.setBank = b => bank = b;', context);
+vm.runInContext('let bank = null, bankBusy = false, bankRefreshQueued = false, bankLoadFailed = false;\nlet model = null;\n' + source.slice(start, end) + '\nthis.renderBank = renderBank; this.loadBank = loadBank; this.setBank = b => bank = b; this.setModel = m => model = m; this.paintBankWarning = paintBankWarning;', context);
 const data = {total_emitted: 971011837, lifetime_issued_estimate: 1000990403, emission_cap: 10000000000, emission_remaining: 8999009597,
   total_supply: 970615473, bank_balance: 968485634, circulation: 2129839, duel_escrow: 0, burned: 29978566,
   confiscated: 482064, holders: 272, snapshot_at: 1730000000};
 (async () => {
+  // Расхождение в интерфейсе видит только админ.
   context.setBank(data); context.renderBank();
+  assert.equal($('bank-warning').hidden, true, 'профиль ещё не загружен');
+  context.setModel({is_admin: false}); context.renderBank();
+  assert.equal($('bank-warning').hidden, true, 'игрок не видит расхождение');
+  context.setModel({is_admin: false});
+  context.setBank({...data, emission_cap: 100, lifetime_issued_estimate: 1000990403});
+  context.renderBank();
+  assert.equal($('bank-warning').hidden, true, 'игрок не видит и превышение лимита');
+  // Поздняя загрузка профиля: блок появляется после снимка банка.
+  context.setBank(data); context.setModel({is_admin: true}); context.paintBankWarning();
   assert.equal($('bank-warning').hidden, false);
   assert.equal($('bank-warning-title').textContent, 'Обнаружено расхождение');
   assert.match($('bank-warning-delta').textContent, /396364/);
