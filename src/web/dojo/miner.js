@@ -2141,6 +2141,9 @@
       adminOpen.hidden = !model?.is_admin;
       if (!model?.is_admin) $("admin-panel").hidden = true;
     }
+    // Блок расхождения зависит от админ-флага: перерисовываем, когда профиль
+    // догрузился позже снимка банка (или сменился статус админа).
+    paintBankWarning();
     const current = phase();
     // Раньше здесь снимались ВСЕ классы фаз и сразу навешивался текущий.
     // Для браузера это два изменения атрибута class, и каждое заново
@@ -3255,10 +3258,28 @@
     return parsed === null ? "—" : `${coinExact(parsed)} Coin`;
   }
 
-  function renderBank() {
+  // Предупреждение о расхождении/превышении лимита — диагностика оператора:
+  // обычные игроки видят публичные цифры, но не блок предупреждения и не дельту.
+  function paintBankWarning() {
     if (!bank) return;
     const emitted = bankNumber(bank.total_emitted);
     const supply = bankNumber(bank.total_supply);
+    const cap = bankNumber(bank.emission_cap);
+    const lifetime = bankNumber(bank.lifetime_issued_estimate);
+    const difference = emitted !== null && supply !== null ? emitted - supply : null;
+    const hasDifference = difference !== null && Math.abs(difference) >= 0.009;
+    const overCap = Boolean(bank.supply_over_cap) ||
+      (cap !== null && lifetime !== null && cap > 0 && lifetime > cap);
+    const warning = $("bank-warning");
+    warning.hidden = !model?.is_admin || !(overCap || hasDifference);
+    if (warning.hidden) return;
+    $("bank-warning-title").textContent = t(hasDifference ? "Обнаружено расхождение" : "Превышен лимит");
+    $("bank-warning-delta").textContent = difference === null ? "" :
+      t("Эмиссия минус всего в экономике: {difference} Coin", { difference: coinExact(difference) });
+  }
+
+  function renderBank() {
+    if (!bank) return;
     const cap = bankNumber(bank.emission_cap);
     const lifetime = bankNumber(bank.lifetime_issued_estimate);
     const percent = lifetime !== null && cap !== null && cap > 0
@@ -3272,13 +3293,7 @@
     $("bank-confiscated").textContent = bankCoin(bank.confiscated);
     const holders = bankNumber(bank.holders);
     $("bank-holders").textContent = holders === null ? "—" : coin(holders);
-    const difference = emitted !== null && supply !== null ? emitted - supply : null;
-    const warning = $("bank-warning");
-    const hasDifference = difference !== null && Math.abs(difference) >= 0.009;
-    warning.hidden = !bank.supply_over_cap && !(cap !== null && lifetime !== null && cap > 0 && lifetime > cap) && !hasDifference;
-    $("bank-warning-title").textContent = t(hasDifference ? "Обнаружено расхождение" : "Превышен лимит");
-    $("bank-warning-delta").textContent = difference === null ? "" :
-      t("Эмиссия минус всего в экономике: {difference} Coin", { difference: coinExact(difference) });
+    paintBankWarning();
     $("bank-mined-label").textContent = bankCoin(bank.lifetime_issued_estimate);
     $("bank-current-emission").textContent = bankCoin(bank.total_emitted);
     $("bank-progress-percent").textContent = percent === null ? "—" :
