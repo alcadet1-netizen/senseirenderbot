@@ -29,17 +29,23 @@ class CaptchaPresenter:
             Visuals.frame_separator_left(w),
             Visuals.frame_line_left("1. Удерживай это сообщение", w),
             Visuals.frame_line_left("2. Выбери нужный эмодзи", w),
-            Visuals.frame_line_left("3. Нажми «Я поставил»", w),
+            Visuals.frame_line_left(f"3. Нажми «Я поставил {reaction}»", w),
             Visuals.frame_bottom_left(w),
         ]
         return "<pre>\n" + "\n".join(lines) + "\n</pre>"
 
     @staticmethod
     def keyboard(reaction: str, nonce: str) -> InlineKeyboardMarkup:
-        """Кнопка проверки. Nonce привязывает кнопку к конкретной попытке."""
+        """Кнопка проверки. Nonce привязывает кнопку к конкретной попытке.
+
+        В текст кнопки попадает сам эмодзи: кнопка висит в переписке и
+        переживает правки, поэтому игрок видит нужную реакцию даже там, где
+        текст запроса уже не читается.
+        """
+        label = f"✅ Я поставил {reaction}" if reaction else "✅ Я поставил реакцию"
         return InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(
-                text="✅ Я поставил реакцию",
+                text=label,
                 callback_data=f"captcha:check:{nonce}",
             )],
         ])
@@ -58,19 +64,32 @@ class CaptchaPresenter:
         return "<pre>\n" + "\n".join(lines) + "\n</pre>"
 
     @staticmethod
-    def render_wrong_reaction(attempts_left: int) -> str:
+    def render_wrong_reaction(attempts_left: int, reaction: str = "") -> str:
+        """Просит реакцию ещё раз и обязательно называет, какую именно.
+
+        Без эмодзи игрок видел только «не вижу нужную реакцию» и не знал,
+        что ставить. Сообщение правится на месте, поэтому реакцию ждут на
+        этом же сообщении — инструкция ссылается на него.
+        """
         w = CaptchaPresenter.WIDTH
+        emoji = str(reaction or "").strip()
         lines = [
             Visuals.frame_top_left(w),
             Visuals.frame_line_left("❌ РЕАКЦИИ НЕТ", w, "center"),
             Visuals.frame_separator_left(w),
             Visuals.frame_line_left("Я не вижу нужную реакцию.", w),
-            Visuals.frame_line_left("Поставь её на сообщение выше", w),
+        ]
+        if emoji:
+            lines.append(Visuals.frame_line_left(f"Нужная реакция: {emoji}", w, "center"))
+            lines.append(Visuals.frame_line_left(f"Поставь {emoji} на это сообщение", w))
+        else:
+            lines.append(Visuals.frame_line_left("Поставь её на это сообщение", w))
+        lines.extend([
             Visuals.frame_line_left("и нажми кнопку снова.", w),
             Visuals.frame_separator_left(w),
             Visuals.frame_line_left(f"Осталось попыток: {attempts_left}", w),
             Visuals.frame_bottom_left(w),
-        ]
+        ])
         return "<pre>\n" + "\n".join(lines) + "\n</pre>"
 
     @staticmethod

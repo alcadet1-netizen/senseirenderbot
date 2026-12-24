@@ -154,6 +154,35 @@ async def test_recorded_reaction_is_visible_to_the_button():
 
 
 @pytest.mark.asyncio
+async def test_new_attempt_does_not_inherit_seen_reactions():
+    """Перевыдача сбрасывает seen_*: иначе кнопка засчитывала бы реакцию
+    прошлой попытки, если новый эмодзи совпал со старым."""
+    svc = build_service()
+    state = await svc.issue(7)
+    await svc.attach_message(7, 555)
+    await svc.record_reaction(7, 555, [{"emoji": state["reaction"]}])
+
+    await svc.issue(7)  # «начать заново» без keep_active
+
+    stored = await svc.get_state(7)
+    assert stored["seen_reactions"] == []
+    assert stored["seen_message_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_count_failure_false_keeps_the_attempt_counter():
+    """Промах, уже учтённый обновлением, не сжигает попытку повторно."""
+    svc = build_service()
+    await svc.issue(7)
+
+    result = await svc.verify(7, count_failure=False)
+
+    assert result["ok"] is False
+    assert result["attempts_left"] == MAX_ATTEMPTS
+    assert (await svc.get_state(7))["attempts"] == 0
+
+
+@pytest.mark.asyncio
 async def test_state_read_error_does_not_lock_the_player_out():
     """Если база недоступна, is_passed честно отвечает False, но не падает."""
     svc = build_service()
