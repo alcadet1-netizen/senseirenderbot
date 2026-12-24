@@ -122,6 +122,13 @@ class CaptchaService:
                 now + CAPTCHA_TTL_SECONDS, tz=timezone.utc
             ),
             "message_id": None,
+            # Новая попытка начинается с чистого листа: ``$set`` не трогает
+            # отсутствующие поля, и без этого seen_* прошлой попытки
+            # переживали перевыдачу — при совпадении эмодзи кнопка могла
+            # засчитать реакцию, которую игрок ставил на старую попытку.
+            "seen_reactions": [],
+            "seen_message_id": None,
+            "seen_at": None,
         }
         await self.collection.update_one(
             {"user_id": int(user_id)}, {"$set": state}, upsert=True
@@ -273,6 +280,7 @@ class CaptchaService:
         *,
         new_reactions=None,
         message_id: Optional[int] = None,
+        count_failure: bool = True,
     ) -> dict:
         """Проверяет, поставлена ли нужная реакция.
 
@@ -280,6 +288,10 @@ class CaptchaService:
         Если путь через кнопку — реакций нет, и решение принимает вызывающий
         код, заглянув в состояние сообщения: эта функция тогда только читает
         ожидание и отвечает, чего именно ждёт бот.
+
+        ``count_failure=False`` — промах уже учтён (его посчитало
+        обновление ``message_reaction``): тогда кнопка не сжигает попытку
+        второй раз, и счётчик у игрока не расходится с подсказкой.
         """
         state = await self.get_state(user_id)
         if state is None:
@@ -305,7 +317,11 @@ class CaptchaService:
             await self.mark_passed(user_id)
             return {"ok": True, "reason": "reaction"}
 
-        attempts = await self.register_failure(user_id)
+        if count_failure:
+            attempts = await self.register_failure(user_id)
+        else:
+            # Промах уже посчитан обновлением — возвращаем текущий счёт.
+            attempts = int(state.get("attempts") or 0)
         return {
             "ok": False,
             "reason": "wrong_reaction" if new_reactions is not None else "not_checked",

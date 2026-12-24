@@ -7,7 +7,7 @@ import pytest
 from aiogram.types import MessageReactionUpdated
 
 from src.bot.handlers.captcha import cb_captcha_check, on_reaction
-from src.services.captcha_service import CAPTCHA_REACTIONS, CaptchaService
+from src.services.captcha_service import CAPTCHA_REACTIONS, MAX_ATTEMPTS, CaptchaService
 
 from tests.unit.test_captcha_service import FakeCollection
 
@@ -64,8 +64,60 @@ async def test_button_refuses_without_the_reaction():
     await cb_captcha_check(callback, NS(captcha_service=service))
 
     assert await service.is_passed(7) is False
-    assert "Не вижу нужную реакцию" in callback.answer.await_args.args[0]
     assert bot.send_message.await_count == 0, "доступа нет — меню не показываем"
+
+    # Повторный ответ обязан называть эмодзи: без него игрок не знает,
+    # что ставить. Проверяем и алерт, и отредактированную рамку, и кнопку.
+    alert = callback.answer.await_args.args[0]
+    assert "Не вижу нужную реакцию" in alert
+    assert state["reaction"] in alert
+
+    edited = bot.edit_message_text.await_args.kwargs["text"]
+    assert state["reaction"] in edited
+
+    markup = bot.edit_message_text.await_args.kwargs["reply_markup"]
+    assert state["reaction"] in markup.inline_keyboard[0][0].text
+
+
+@pytest.mark.asyncio
+async def test_button_does_not_double_count_a_miss_counted_by_update():
+    """Промах уже учтён обновлением — кнопка не сжигает попытку зря.
+
+    Иначе одна ошибка стоила бы двух попыток, а счётчик в подсказке
+    расходился бы с реальным числом.
+    """
+    service = build_service()
+    state = await service.issue(7)
+    await service.attach_message(7, 555)
+    # Так выглядит промах, посчитанный on_reaction.
+    await service.record_reaction(7, 555, [{"emoji": "🤮"}])
+    await service.verify(7, new_reactions=[{"emoji": "🤮"}])
+    assert (await service.get_state(7))["attempts"] == 1
+
+    callback, bot = make_callback(nonce=state["nonce"])
+    await cb_captcha_check(callback, NS(captcha_service=service))
+
+    assert await service.is_passed(7) is False
+    assert (await service.get_state(7))["attempts"] == 1, "второй счёт запрещён"
+    # Счётчик согласован с обновлением: 5 − 1 = 4.
+    assert "Осталось попыток: 4" in bot.edit_message_text.await_args.kwargs["text"]
+
+
+@pytest.mark.asyncio
+async def test_last_miss_shows_the_blocked_frame_right_away():
+    """Пятый промах сразу даёт рамку блокировки, а не «попыток: 0»."""
+    service = build_service()
+    state = await service.issue(7)
+    await service.attach_message(7, 555)
+    service.collection.docs[7]["attempts"] = MAX_ATTEMPTS - 1
+
+    callback, bot = make_callback(nonce=state["nonce"])
+    await cb_captcha_check(callback, NS(captcha_service=service))
+
+    assert await service.is_passed(7) is False
+    edited = bot.edit_message_text.await_args.kwargs
+    assert "СЛИШКОМ МНОГО ПОПЫТОК" in edited["text"]
+    assert edited["reply_markup"].inline_keyboard[0][0].callback_data == "captcha:restart"
 
 
 @pytest.mark.asyncio
@@ -92,6 +144,20 @@ async def test_stale_button_does_not_pass():
 
     assert await service.is_passed(7) is False
     assert "устарела" in callback.answer.await_args.args[0]
+    # Без подсказки игрок не знал бы, как получить новую попытку.
+    assert "/captcha" in callback.answer.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_missing_state_alert_points_to_the_captcha_command():
+    """Состояние пропало — алерт обязан говорить, что писать."""
+    service = build_service()
+    callback, _ = make_callback(nonce="any")
+    await cb_captcha_check(callback, NS(captcha_service=service))
+
+    alert = callback.answer.await_args.args[0]
+    assert "Проверка не найдена" in alert
+    assert "/captcha" in alert
 
 
 @pytest.mark.asyncio
@@ -134,8 +200,13 @@ async def test_reaction_update_grants_access_immediately():
 
 @pytest.mark.asyncio
 async def test_wrong_reaction_update_does_not_grant_access():
+    """Не та реакция в update: доступ не открыт, но ответ игроку дан.
+
+    Раньше бот молчал — попытка сгорала без объяснения. Теперь сообщение
+    капчи правится с явно названным эмодзи и счётчиком попыток.
+    """
     service = build_service()
-    await service.issue(7)
+    state = await service.issue(7)
     await service.attach_message(7, 555)
 
     bot = NS(edit_message_text=AsyncMock(), send_message=AsyncMock())
@@ -154,7 +225,65 @@ async def test_wrong_reaction_update_does_not_grant_access():
     await on_reaction(event, NS(captcha_service=service))
 
     assert await service.is_passed(7) is False
+    bot.edit_message_text.assert_awaited_once()
+    edited = bot.edit_message_text.await_args.kwargs
+    assert state["reaction"] in edited["text"], "подсказка обязана называть эмодзи"
+    assert edited["reply_markup"].inline_keyboard[0][0].text.endswith(state["reaction"])
+
+
+@pytest.mark.asyncio
+async def test_reaction_on_another_message_is_ignored():
+    """Реакция на чужое сообщение не трогает капчу и не затирает увиденное."""
+    service = build_service()
+    state = await service.issue(7)
+    await service.attach_message(7, 555)
+    await service.record_reaction(7, 555, [{"emoji": state["reaction"]}])
+
+    bot = NS(edit_message_text=AsyncMock(), send_message=AsyncMock())
+    event = MessageReactionUpdated.model_validate(dict(
+        chat=dict(id=7, type="private"),
+        message_id=999,
+        date=1,
+        old_reaction=[],
+        new_reaction=[dict(type="emoji", emoji="🤮")],
+        user=dict(id=7, is_bot=False, first_name="Player"),
+    ))
+    event._bot = bot
+
+    await on_reaction(event, NS(captcha_service=service))
+
+    assert await service.is_passed(7) is False
     bot.edit_message_text.assert_not_awaited()
+    seen = (await service.get_state(7)).get("seen_reactions") or []
+    assert state["reaction"] in seen, "уведённая реакция сообщения капчи не затёрта"
+
+
+@pytest.mark.asyncio
+async def test_expired_captcha_update_offers_a_fresh_attempt():
+    """Протухшая капча при реакции показывает кнопку нового старта."""
+    service = build_service()
+    await service.issue(7)
+    await service.attach_message(7, 555)
+    service.collection.docs[7]["expires_at"] = 1
+
+    bot = NS(edit_message_text=AsyncMock(), send_message=AsyncMock())
+    event = MessageReactionUpdated.model_validate(dict(
+        chat=dict(id=7, type="private"),
+        message_id=555,
+        date=1,
+        old_reaction=[],
+        new_reaction=[dict(type="emoji", emoji="👍")],
+        user=dict(id=7, is_bot=False, first_name="Player"),
+    ))
+    event._bot = bot
+
+    await on_reaction(event, NS(captcha_service=service))
+
+    assert await service.is_passed(7) is False
+    bot.edit_message_text.assert_awaited_once()
+    edited = bot.edit_message_text.await_args.kwargs
+    assert "ПРОВЕРКА ИСТЕКЛА" in edited["text"]
+    assert edited["reply_markup"].inline_keyboard[0][0].callback_data == "captcha:restart"
 
 
 # ---------------------------------------------------------------------------

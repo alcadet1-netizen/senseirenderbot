@@ -131,11 +131,19 @@ async def cb_captcha_check(callback: CallbackQuery, container: Container) -> Non
     state = await service.get_state(user.id)
 
     if state is None:
-        await callback.answer("Проверка не найдена. Начни заново.", show_alert=True)
+        # Подсказка обязательна: без неё игрок не знает, как начать заново.
+        await callback.answer(
+            "Проверка не найдена. Напиши /captcha — начнём заново.",
+            show_alert=True,
+        )
         return
     if state.get("nonce") and state.get("nonce") != nonce:
-        # Кнопка от старой попытки: уже выдана новая.
-        await callback.answer("Эта проверка устарела. Возьми новую.", show_alert=True)
+        # Кнопка от старой попытки: уже выдана новая. /captcha — единственный
+        # способ показать её, поэтому говорим об этом прямо в алерте.
+        await callback.answer(
+            "Эта проверка устарела. Напиши /captcha — покажу новую.",
+            show_alert=True,
+        )
         return
     if state.get("status") == "passed":
         # Кнопка осталась в переписке. Молчать нельзя: игрок нажал и ждёт
@@ -159,7 +167,10 @@ async def cb_captcha_check(callback: CallbackQuery, container: Container) -> Non
         )
         return
 
-    result = await service.verify(user.id)
+    # Обновление от Telegram уже посчитало этот промах (оно видно в seen):
+    # повторный подсчёт сжигал бы попытку зря и путал счётчик у игрока.
+    already_counted = bool(seen) and same_message
+    result = await service.verify(user.id, count_failure=not already_counted)
     reason = result.get("reason")
 
     if reason == "expired":
@@ -172,10 +183,18 @@ async def cb_captcha_check(callback: CallbackQuery, container: Container) -> Non
         return
 
     left = int(result.get("attempts_left") or 0)
-    await callback.answer("Не вижу нужную реакцию", show_alert=True)
+    if left <= 0:
+        # Пятый промах: сразу показываем выход, а не тупик «попыток: 0».
+        await callback.answer("Слишком много попыток", show_alert=True)
+        await _replace_with_blocked(callback)
+        return
+    # Алерт и рамка обязаны называть эмодзи: иначе игрок читает
+    # «не вижу нужную реакцию» и не знает, что именно ставить.
+    hint = f" — нужна {expected}" if expected else ""
+    await callback.answer(f"Не вижу нужную реакцию{hint}", show_alert=True)
     try:
         await callback.bot.edit_message_text(
-            text=CaptchaPresenter.render_wrong_reaction(left),
+            text=CaptchaPresenter.render_wrong_reaction(left, expected or ""),
             chat_id=callback.message.chat.id,
             message_id=state.get("message_id") or callback.message.message_id,
             parse_mode="HTML",
@@ -261,12 +280,66 @@ async def cb_captcha_restart(callback: CallbackQuery, container: Container) -> N
     await callback.answer("Новая проверка выдана")
 
 
+async def _hint_after_reaction(event: MessageReactionUpdated, state: dict, result: dict) -> None:
+    """Правит сообщение капчи, когда проверка по реакции не прошла.
+
+    Без этого игрок, поставивший не тот эмодзи, видел тишину: попытка
+    сгорала, а сообщение продолжало молчать о нужной реакции. Здесь любая
+    неудача заканчивается явным ответом — с эмодзи, счётчиком попыток или
+    кнопкой «начать заново».
+    """
+    reason = result.get("reason")
+    expected = state.get("reaction") or result.get("expected") or ""
+    target = state.get("message_id")
+
+    if reason in ("expired", "too_many"):
+        # Срок вышел или попытки кончились: показываем кнопку нового
+        # старта, как это делает проверка по кнопке.
+        if not target:
+            return
+        text = (
+            CaptchaPresenter.render_expired()
+            if reason == "expired"
+            else CaptchaPresenter.render_too_many()
+        )
+        markup = CaptchaPresenter.retry_keyboard()
+    elif reason in ("wrong_reaction", "not_checked") and expected:
+        # Правим только сообщение капчи: реакция на чужое сообщение к
+        # проверке не относится, и подсказка там была бы путаницей.
+        if target is None or int(target) != int(event.message_id):
+            return
+        left = int(result.get("attempts_left") or 0)
+        if left <= 0:
+            # Последняя попытка потрачена: сразу кнопка нового старта.
+            text = CaptchaPresenter.render_too_many()
+            markup = CaptchaPresenter.retry_keyboard()
+        else:
+            text = CaptchaPresenter.render_wrong_reaction(left, expected)
+            markup = CaptchaPresenter.keyboard(expected, state.get("nonce") or "")
+    else:
+        # Чужое сообщение или неизвестная причина — не трогаем.
+        return
+
+    try:
+        await event.bot.edit_message_text(
+            text=text,
+            chat_id=event.chat.id,
+            message_id=int(target),
+            parse_mode="HTML",
+            reply_markup=markup,
+        )
+    except Exception as exc:
+        logger.debug("Unable to hint after reaction update: %s", exc)
+
+
 @router.message_reaction()
 async def on_reaction(event: MessageReactionUpdated, container: Container) -> None:
     """Обновление реакции: если она правильная, открываем доступ сразу.
 
     Работает там, где Telegram вообще доставляет ``message_reaction``.
-    Ошибки игнорируем: основной путь — кнопка, и она никуда не делась.
+    Если реакция не подошла — сообщение капчи правится прямо здесь, с
+    названным эмодзи: молчание оставляло игрока без ответа. Основной путь —
+    кнопка, и она никуда не делась.
     """
     service = getattr(container, "captcha_service", None)
     user = event.user
@@ -275,6 +348,15 @@ async def on_reaction(event: MessageReactionUpdated, container: Container) -> No
 
     state = await service.get_state(user.id)
     if state is None or state.get("status") == "passed":
+        return
+
+    # Капча живёт в личке и ждёт реакцию только на своё сообщение:
+    # реакция на чужое сообщение (или в группе) затирала бы то, что бот
+    # уже увидел на сообщении капчи, и ломала проверку кнопкой.
+    if getattr(event.chat, "type", None) != "private":
+        return
+    captcha_message_id = state.get("message_id")
+    if captcha_message_id is not None and int(captcha_message_id) != int(event.message_id):
         return
 
     # Запоминаем увиденное: кнопка потом прочитает именно это, потому что
@@ -296,3 +378,8 @@ async def on_reaction(event: MessageReactionUpdated, container: Container) -> No
             container,
             user_id=user.id,
         )
+        return
+
+    # Не подошла: сразу говорим, какая реакция нужна (или показываем
+    # кнопку нового старта), чтобы игрок не ждал ответа в тишине.
+    await _hint_after_reaction(event, state, result)
