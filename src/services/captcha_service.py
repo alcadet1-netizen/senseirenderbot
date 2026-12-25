@@ -11,11 +11,13 @@
 Проверка идёт двумя путями:
 
 * обновление ``message_reaction`` — если Telegram его доставляет;
-* кнопка «я поставил» — основной путь. В личных чатах реакция не всегда
-  доходит до бота: по документации Bot API для ``message_reaction`` бот
-  должен быть администратором чата, а в 1:1 администратора нет. Поэтому
-  кнопка не подстраховка, а рабочий механизм, и она проверяет реакцию
-  сама, запрашивая состояние сообщения.
+* кнопка «я поставил» — сверяет сохранённое обновление. По документации
+  Bot API обновление реакции доставляется боту-администратору чата; для
+  личных чатов администратора не существует, и официальная семантика
+  ``updateBotMessageReaction`` отдаёт боту именно реакцию собеседника,
+  но гарантировать доставку во всех случаях нельзя. Поэтому кнопка
+  подстраховывает путь обновления: она читает то, что успело записаться,
+  и честно просит поставить реакцию ещё раз, если не пришло ничего.
 
 Состояние живёт в Mongo, поэтому переживает перезапуск бота и работает
 при нескольких воркерах.
@@ -40,6 +42,29 @@ CAPTCHA_REACTIONS = ("👍", "🔥", "🎉", "❤️", "⚡", "👏", "🤝", "�
 
 # Сколько живёт одна попытка. После истечения нужен новый запрос капчи.
 CAPTCHA_TTL_SECONDS = 3 * 60
+
+# Селекторы текстовой/эмодзи-презентации. Сервер Telegram хранит реакции в
+# голой форме: «❤️» из выбора приходит обратно как «❤» (U+2764 без U+FE0F),
+# а «⚡» может вернуться как «⚡️» (U+26A1 с U+FE0F) — сравнение побайтно
+# отвергало правильно поставленную реакцию. Поэтому все сравнения делаем
+# после нормализации: селекторы презентации срезаем с обеих сторон.
+_PRESENTATION_SELECTORS = ("\ufe0f", "\ufe0e")
+
+
+def normalize_reaction(emoji) -> str:
+    """Приводит эмодзи реакции к серверной (каноничной) форме.
+
+    Убирает селекторы презентации U+FE0F/U+FE0E: Telegram их не хранит,
+    а в нашем пуле «❤️» записан с U+FE0F ради отрисовки. ZWJ-последовательности
+    не трогаем — срез селекторов их не разрушает.
+    """
+    if not emoji:
+        return ""
+    value = str(emoji)
+    for selector in _PRESENTATION_SELECTORS:
+        value = value.replace(selector, "")
+    return value.strip()
+
 
 # Сколько раз можно ошибиться, прежде чем капча перестанет приниматься.
 MAX_ATTEMPTS = 5
@@ -154,8 +179,12 @@ class CaptchaService:
         items = []
         for item in reactions or ():
             emoji = item.get("emoji") if isinstance(item, dict) else getattr(item, "emoji", None)
-            if emoji:
-                items.append(emoji)
+            # Храним нормализованную форму: кнопка потом сравнивает с
+            # отображаемым эмодзи из пула, а серверный «❤» без U+FE0F
+            # иначе никогда бы не совпал с «❤️».
+            normalized = normalize_reaction(emoji)
+            if normalized:
+                items.append(normalized)
         try:
             await self.collection.update_one(
                 {"user_id": int(user_id)},
@@ -265,12 +294,17 @@ class CaptchaService:
         """Есть ли нужная эмодзи среди реакций из обновления Telegram.
 
         ``reactions`` — список ReactionTypeEmoji/ReactionTypeCustomEmoji.
-        Сравниваем по полю ``emoji``, потому что pydantic-объекты aiogram и
-        простые словари встречаются в равной мере.
+        Сравниваем по полю ``emoji`` в нормализованной форме, потому что
+        pydantic-объекты aiogram и простые словари встречаются в равной
+        мере, а сервер Telegram срезает селекторы презентации: ждём мы
+        «❤️» (с U+FE0F), а приходит «❤» (без него).
         """
+        expected = normalize_reaction(emoji)
+        if not expected:
+            return False
         for item in reactions or ():
             value = item.get("emoji") if isinstance(item, dict) else getattr(item, "emoji", None)
-            if value == emoji:
+            if value and normalize_reaction(value) == expected:
                 return True
         return False
 

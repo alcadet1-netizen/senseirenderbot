@@ -7,7 +7,16 @@ import pytest
 from aiogram.types import MessageReactionUpdated
 
 from src.bot.handlers.captcha import cb_captcha_check, on_reaction
-from src.services.captcha_service import CAPTCHA_REACTIONS, MAX_ATTEMPTS, CaptchaService
+from src.services.captcha_service import (
+    CAPTCHA_REACTIONS,
+    MAX_ATTEMPTS,
+    CaptchaService,
+    normalize_reaction,
+)
+
+# «❤️» в пуле записано с U+FE0F, Telegram же присылает голый «❤» (U+2764).
+HEART_DISPLAY = "\u2764\ufe0f"  # U+2764 U+FE0F
+HEART_SERVER = "\u2764"          # U+2764 — форма, которую присылает Telegram
 
 from tests.unit.test_captcha_service import FakeCollection
 
@@ -46,6 +55,52 @@ async def test_button_passes_when_the_reaction_was_seen():
     # Доступ открыт — показали меню и убрали кнопку.
     assert bot.edit_message_text.await_count == 1
     assert bot.send_message.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_button_passes_when_telegram_sent_the_bare_heart():
+    """Скриншот игрока: ❤️ поставлено, бот отвечает «не вижу».
+
+    Пул ждёт «❤️» (U+2764 U+FE0F), обновление приносит «❤» (U+2764).
+    Кнопка обязана засчитать реакцию в серверной форме.
+    """
+    service = build_service()
+    state = await service.issue(7)
+    service.collection.docs[7]["reaction"] = HEART_DISPLAY
+    await service.attach_message(7, 555)
+    await service.record_reaction(7, 555, [{"emoji": HEART_SERVER}])
+
+    callback, bot = make_callback(nonce=state["nonce"])
+    await cb_captcha_check(callback, NS(captcha_service=service))
+
+    assert await service.is_passed(7) is True
+    assert callback.answer.await_args.args[0] == "Проверка пройдена ✅"
+    assert bot.send_message.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_reaction_update_with_the_bare_heart_grants_access():
+    """Та же серверная форма через путь обновления: доступ без кнопки."""
+    service = build_service()
+    state = await service.issue(7)
+    service.collection.docs[7]["reaction"] = HEART_DISPLAY
+    await service.attach_message(7, 555)
+
+    bot = NS(edit_message_text=AsyncMock(), send_message=AsyncMock())
+    event = MessageReactionUpdated.model_validate(dict(
+        chat=dict(id=7, type="private"),
+        message_id=555,
+        date=1,
+        old_reaction=[],
+        new_reaction=[dict(type="emoji", emoji=HEART_SERVER)],
+        user=dict(id=7, is_bot=False, first_name="Player"),
+    ))
+    event._bot = bot
+
+    await on_reaction(event, NS(captcha_service=service))
+
+    assert await service.is_passed(7) is True
+    bot.edit_message_text.assert_awaited_once()
 
 
 @pytest.mark.asyncio
