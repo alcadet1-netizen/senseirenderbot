@@ -9,7 +9,16 @@ from src.services.captcha_service import (
     CAPTCHA_TTL_SECONDS,
     MAX_ATTEMPTS,
     CaptchaService,
+    normalize_reaction,
 )
+
+# Формы одного эмодзи: отображаемая (с селектором презентации) и серверная
+# (без него). Telegram хранит реакции без U+FE0F, пул капчи «❤️» пишет с ним.
+# Записаны escape-последовательностями, чтобы форма не зависела от редактора.
+HEART_DISPLAY = "\u2764\ufe0f"  # U+2764 U+FE0F
+HEART_SERVER = "\u2764"          # U+2764 — форма, которую присылает Telegram
+BOLT_SERVER = "\u26a1"          # U+26A1
+BOLT_DISPLAY = "\u26a1\ufe0f"  # U+26A1 U+FE0F
 
 
 class FakeCollection:
@@ -203,6 +212,57 @@ async def test_reactions_contain_handles_objects_and_dicts():
     assert svc.reactions_contain([{"emoji": "👍"}], "🔥") is False
     assert svc.reactions_contain(None, "🔥") is False
     assert svc.reactions_contain([NS(emoji="👍"), obj], "🔥") is True
+
+
+def test_normalize_reaction_strips_presentation_selectors():
+    assert normalize_reaction(HEART_DISPLAY) == HEART_SERVER
+    assert normalize_reaction(BOLT_DISPLAY) == BOLT_SERVER
+    assert normalize_reaction(HEART_SERVER) == HEART_SERVER
+    assert normalize_reaction("👍") == "👍"
+    assert normalize_reaction(None) == ""
+    assert normalize_reaction("") == ""
+
+
+@pytest.mark.asyncio
+async def test_server_bare_heart_matches_the_display_form_from_the_pool():
+    """Реальный баг со скриншота игрока.
+
+    Игрок ставил ❤️, Telegram присылал «❤» без U+FE0F, а пул ждал «❤️»
+    с ним: сравнение побайтно отвергало верную реакцию на обоих путях.
+    """
+    svc = build_service()
+    await svc.issue(7)
+    svc.collection.docs[7]["reaction"] = HEART_DISPLAY
+    await svc.attach_message(7, 555)
+
+    result = await svc.verify(7, new_reactions=[NS(emoji=HEART_SERVER)], message_id=555)
+
+    assert result["ok"] is True, "голая серверная форма обязана засчитываться"
+    assert await svc.is_passed(7) is True
+
+
+@pytest.mark.asyncio
+async def test_selector_form_matches_when_the_server_adds_it():
+    """Обратное направление: ждём голый ⚡, приходит форма с U+FE0F."""
+    svc = build_service()
+    await svc.issue(7)
+    svc.collection.docs[7]["reaction"] = BOLT_SERVER
+
+    result = await svc.verify(7, new_reactions=[{"emoji": BOLT_DISPLAY}])
+
+    assert result["ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_record_reaction_stores_the_normalized_form():
+    svc = build_service()
+    await svc.issue(7)
+    await svc.attach_message(7, 555)
+
+    await svc.record_reaction(7, 555, [{"emoji": HEART_DISPLAY}, NS(emoji="🔥")])
+
+    stored = await svc.get_state(7)
+    assert stored["seen_reactions"] == [HEART_SERVER, "🔥"]
 
 
 # ---------------------------------------------------------------------------

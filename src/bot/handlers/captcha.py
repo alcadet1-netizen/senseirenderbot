@@ -26,6 +26,7 @@ from aiogram.types import CallbackQuery, Message, MessageReactionUpdated
 
 from src.bot.presenters.captcha_presenter import CaptchaPresenter
 from src.core.container import Container
+from src.services.captcha_service import normalize_reaction
 
 logger = logging.getLogger(__name__)
 
@@ -157,7 +158,13 @@ async def cb_captcha_check(callback: CallbackQuery, container: Container) -> Non
     seen_message = state.get("seen_message_id")
     same_message = seen_message is None or seen_message == state.get("message_id")
 
-    if expected and expected in seen and same_message:
+    # Сравнение — в нормализованной форме: Telegram присылает «❤» без
+    # U+FE0F, а в пуле капчи «❤️» с ним. Побайтно такая реакция никогда
+    # не засчитывалась, хотя игрок ставил именно её.
+    expected_norm = normalize_reaction(expected or "")
+    seen_norm = [normalize_reaction(item) for item in seen]
+
+    if expected_norm and expected_norm in seen_norm and same_message:
         await service.mark_passed(user.id)
         await callback.answer("Проверка пройдена ✅")
         await _grant_access(
@@ -188,6 +195,12 @@ async def cb_captcha_check(callback: CallbackQuery, container: Container) -> Non
         await callback.answer("Слишком много попыток", show_alert=True)
         await _replace_with_blocked(callback)
         return
+    # Диагностика для живого чата: видно, что ожидали и что реально
+    # записало обновление (пустой seen = обновление не дошло).
+    logger.debug(
+        "Captcha button check failed: user=%s expected=%r seen=%r seen_message=%s captcha_message=%s",
+        user.id, expected_norm, seen_norm, seen_message, state.get("message_id"),
+    )
     # Алерт и рамка обязаны называть эмодзи: иначе игрок читает
     # «не вижу нужную реакцию» и не знает, что именно ставить.
     hint = f" — нужна {expected}" if expected else ""
@@ -362,6 +375,13 @@ async def on_reaction(event: MessageReactionUpdated, container: Container) -> No
     # Запоминаем увиденное: кнопка потом прочитает именно это, потому что
     # Bot API не даёт запросить реакции сообщения напрямую.
     await service.record_reaction(user.id, event.message_id, event.new_reaction)
+    logger.debug(
+        "Captcha reaction update: user=%s message=%s new=%r expected=%r",
+        user.id,
+        event.message_id,
+        [normalize_reaction(getattr(item, "emoji", None)) for item in event.new_reaction or ()],
+        normalize_reaction(state.get("reaction") or ""),
+    )
 
     result = await service.verify(
         user.id,
