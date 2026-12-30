@@ -58,10 +58,16 @@ async def test_miner_assets_and_csp():
         assert html.index('/miniapp/dojo/motion.js') < html.index('/miniapp/dojo/style.css')
         assert '/miniapp/dojo/holiday.js' in html
         motion = await client.get('/miniapp/dojo/motion.js')
-        assert motion.headers['Cache-Control'] == 'no-store'
+        assert motion.headers['Cache-Control'] == 'public, max-age=3600'
         assert 'sensei_dojo_motion' in await motion.text()
+        assert page.headers['Cache-Control'] == 'no-cache'
         webp = await client.get('/miniapp/dojo/assets/sensei.webp')
+        assert webp.headers['Cache-Control'] == 'public, max-age=604800'
         assert webp.headers['Content-Type'] == 'image/webp'
+        css = await client.get('/miniapp/dojo/style.css',
+                               headers={'Accept-Encoding': 'gzip'})
+        assert css.headers.get('Content-Encoding') == 'gzip'
+        assert '.boot-puff' in await css.text()
         hero = await client.get('/miniapp/dojo/assets/loading-hero.webp')
         assert hero.headers['Content-Type'] == 'image/webp'
         assert (await client.get('/miniapp/dojo/game.js')).status == 404
