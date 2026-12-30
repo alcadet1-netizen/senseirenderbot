@@ -26,6 +26,14 @@ def setup_hedgehog(app, container):
             'Referrer-Policy': 'no-referrer',
             'Content-Security-Policy': "default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org",
         })
+        # Same egress fix as the Dojo Mini App: HTML revalidates (304 on
+        # unchanged), app.js/app.css cache for an hour and ship gzipped.
+        # The authenticated API above keeps no-store.
+        if name == 'index.html':
+            response.headers['Cache-Control'] = 'no-cache'
+        else:
+            response.headers['Cache-Control'] = 'public, max-age=3600'
+            response.enable_compression()
         return response
 
     # GridFS service for hedgehog images

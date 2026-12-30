@@ -244,10 +244,15 @@ async def test_http_routes_auth_identity_and_reward_picture():
     app = web.Application(client_max_size=16 * 1024)
     setup_hedgehog(app, container)
     async with TestClient(TestServer(app)) as client:
-        for route in ['/miniapp/hedgehog', '/miniapp/hedgehog/app.css', '/miniapp/hedgehog/app.js']:
+        expected_cache = {
+            '/miniapp/hedgehog': 'no-cache',
+            '/miniapp/hedgehog/app.css': 'public, max-age=3600',
+            '/miniapp/hedgehog/app.js': 'public, max-age=3600',
+        }
+        for route, cache_control in expected_cache.items():
             response = await client.get(route)
             assert response.status == 200, route
-            assert response.headers['Cache-Control'] == 'no-store'
+            assert response.headers['Cache-Control'] == cache_control
             assert 'telegram.org' in response.headers['Content-Security-Policy']
         assert (await client.get('/miniapp/hedgehog/picture/0')).status == 200
         assert (await client.get('/miniapp/hedgehog/picture/999999')).status == 404

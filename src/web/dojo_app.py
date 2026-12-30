@@ -196,6 +196,19 @@ def setup_dojo(app, container=None):
         if name not in ASSETS:
             raise web.HTTPNotFound()
         response = web.FileResponse(ROOT / name, headers=headers)
+        # Static assets are the dominant Render egress on this service (the
+        # Mini App re-downloaded ~2 MB per open under a blanket no-store).
+        # HTML always revalidates (cheap 304 when unchanged, so deploys are
+        # picked up immediately); css/js get a short cache; images/fonts/svg
+        # get a week. API responses above keep no-store via `headers`.
+        if name == 'index.html':
+            response.headers['Cache-Control'] = 'no-cache'
+        elif name.startswith('assets/'):
+            response.headers['Cache-Control'] = 'public, max-age=604800'
+        else:
+            response.headers['Cache-Control'] = 'public, max-age=3600'
+        if name.endswith(('.css', '.js', '.html', '.svg')):
+            response.enable_compression()
         if name.endswith('.webp'):
             response.headers['Content-Type'] = 'image/webp'
         elif name.endswith(('.jpg', '.jpeg')):
