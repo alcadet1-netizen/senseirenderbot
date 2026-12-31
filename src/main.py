@@ -61,6 +61,15 @@ async def setup_bot_commands(bot: Bot) -> None:
                    description="🥷 Сенсей Мафия / Sensei Mafia"),
     ]
     await bot.set_my_commands(commands)
+    # Кнопка MINE (меню-миниапп из BotFather) ведёт на старый адрес после
+    # переездов на другой Render и показывает мёртвую страницу. Показываем
+    # вместо неё список команд (как в Expertbot); само додзё остаётся
+    # доступно через /dojo. Когда в BotFather будет прописан живой адрес,
+    # этот вызов можно убрать — кнопка MINE вернётся уже с новым адресом.
+    try:
+        await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+    except Exception:
+        logger.warning('Не удалось сменить кнопку меню на список команд', exc_info=True)
 
 
 async def on_startup(bot: Bot, container: Container) -> None:
