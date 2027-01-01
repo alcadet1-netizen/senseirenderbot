@@ -8,6 +8,12 @@ import warnings
 
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import InputMediaPhoto, BufferedInputFile
+from src.services.media_file_cache import (
+    delete_file_id,
+    extract_photo_file_id,
+    get_file_id,
+    store_file_id,
+)
 from PIL import Image, ImageOps
 
 from src.core.exceptions import DailyAlreadyClaimedError
@@ -132,8 +138,13 @@ async def normalize_photo_bytes_async(content: bytes) -> bytes:
         return await asyncio.to_thread(normalize_photo_bytes, content)
 
 
-async def _get_random_image_from_gridfs(container) -> bytes:
-    """Get a random valid hedgehog image from GridFS."""
+async def _get_random_image_from_gridfs(container):
+    """Get a random valid hedgehog image from GridFS.
+
+    Returns (payload, cache_key): payload is a Telegram file_id when this
+    image was already uploaded once (no download/decode needed), else the
+    normalized bytes to upload under cache_key.
+    """
     gridfs = container.hedgehog_gridfs
     files = await gridfs.list_images()
     if not files:
@@ -144,34 +155,52 @@ async def _get_random_image_from_gridfs(container) -> bytes:
     for candidate in candidates[:MAX_IMAGE_ATTEMPTS]:
         if not candidate:
             continue
+        key = f"hedgehog:id:{candidate['id']}"
+        cached = await get_file_id(container, key, 'photo')
+        if cached:
+            return cached, key
         content = await gridfs.get_image_by_id(candidate['id'])
         if not content:
             continue
         try:
-            return await normalize_photo_bytes_async(content)
+            return await normalize_photo_bytes_async(content), key
         except UnusableHedgehogImageError:
             logger.warning('Skipping unusable random hedgehog image filename=%s', candidate.get('filename'))
     raise GameError('Картинки ежа временно недоступны. Попробуйте позже.')
 
 
-async def _get_image_by_name_from_gridfs(container, image_name: str) -> bytes:
-    """Get a specific hedgehog image by name from GridFS."""
+async def _get_image_by_name_from_gridfs(container, image_name: str):
+    """Get a specific hedgehog image by name from GridFS.
+
+    Returns (payload, cache_key) like _get_random_image_from_gridfs.
+    """
     if not _is_safe_filename(image_name):
         raise GameError('Сохранённая картинка ежа недоступна. Обратитесь в /paysupport; не платите повторно.')
+    key = f'hedgehog:name:{image_name}'
+    cached = await get_file_id(container, key, 'photo')
+    if cached:
+        return cached, key
     gridfs = container.hedgehog_gridfs
     content = await gridfs.get_image(image_name)
     if not content:
         raise UnusableHedgehogImageError('Сохранённая картинка ежа недоступна. Обратитесь в /paysupport; не платите повторно.')
-    return await normalize_photo_bytes_async(content)
+    return await normalize_photo_bytes_async(content), key
 
 
 async def picture(container, token, image_name=None):
-    """Return a BufferedInputFile with hedgehog image from GridFS."""
+    """Return (payload, cache_key) for a hedgehog image.
+
+    Payload is a cached Telegram file_id when available, else a
+    BufferedInputFile to upload (whose file_id the caller should store
+    under cache_key after a successful send).
+    """
     if image_name is not None:
-        content = await _get_image_by_name_from_gridfs(container, image_name)
+        content, key = await _get_image_by_name_from_gridfs(container, image_name)
     else:
-        content = await _get_random_image_from_gridfs(container)
-    return BufferedInputFile(content, filename="hedgehog.jpg")
+        content, key = await _get_random_image_from_gridfs(container)
+    if isinstance(content, str):
+        return content, key
+    return BufferedInputFile(content, filename="hedgehog.jpg"), key
 
 
 def _is_image_rejection(exc: TelegramBadRequest) -> bool:
@@ -195,7 +224,8 @@ async def _load_picture_with_reroll(container, user_id: int, token: str, initial
     replace_fn = getattr(container.daily_pet_service, 'replace_image', None)
     for attempt in range(MAX_IMAGE_ATTEMPTS):
         try:
-            return await picture(container, str(user_id), current_name), current_name
+            payload, key = await picture(container, str(user_id), current_name)
+            return payload, current_name, key
         except UnusableHedgehogImageError:
             if current_name:
                 tried.add(current_name)
@@ -210,7 +240,7 @@ async def _load_picture_with_reroll(container, user_id: int, token: str, initial
             if not next_name or next_name in tried:
                 break
             current_name = next_name
-    return None, current_name
+    return None, current_name, None
 
 
 async def _deliver_text_fallback(message, notice, caption: str) -> bool:
@@ -316,7 +346,7 @@ async def send_reward_notice(message, user, container, result, session, *, notic
         return False
 
     tried_images = set()
-    photo, current_name = await _load_picture_with_reroll(
+    photo, current_name, cache_key = await _load_picture_with_reroll(
         container, user.id, session['token'], session.get('image_name'), tried_images)
 
     if photo is None:
@@ -333,11 +363,13 @@ async def send_reward_notice(message, user, container, result, session, *, notic
     for attempt in range(MAX_IMAGE_ATTEMPTS):
         try:
             if notice:
-                await message.bot.edit_message_media(
+                sent = await message.bot.edit_message_media(
                     chat_id=notice['chat_id'], message_id=notice['message_id'],
                     media=InputMediaPhoto(media=photo, caption=caption, parse_mode=None), reply_markup=None)
             else:
-                await message.answer_photo(photo, caption=caption, reply_markup=None, parse_mode=None)
+                sent = await message.answer_photo(photo, caption=caption, reply_markup=None, parse_mode=None)
+            if not isinstance(photo, str):
+                await store_file_id(container, cache_key, 'photo', extract_photo_file_id(sent))
             await container.daily_pet_service.mark_delivered(session['token'], user.id)
             logger.info('Daily hedgehog photo delivered user=%s image=%s', user.id, current_name)
             return True
@@ -348,6 +380,8 @@ async def send_reward_notice(message, user, container, result, session, *, notic
             logger.warning(
                 'Hedgehog photo rejected by Telegram user=%s paid_edit=%s image=%s attempt=%s',
                 user.id, bool(notice), current_name, attempt + 1, exc_info=True)
+            if isinstance(photo, str) and cache_key and _is_image_rejection(exc):
+                await delete_file_id(container, cache_key)
             if current_name and _is_image_rejection(exc) and callable(replace_fn) and attempt + 1 < MAX_IMAGE_ATTEMPTS:
                 tried_images.add(current_name)
                 try:
@@ -355,7 +389,7 @@ async def send_reward_notice(message, user, container, result, session, *, notic
                 except GameError:
                     next_name = None
                 if next_name and next_name not in tried_images:
-                    photo, current_name = await _load_picture_with_reroll(
+                    photo, current_name, cache_key = await _load_picture_with_reroll(
                         container, user.id, session['token'], next_name, tried_images)
                     if photo is not None:
                         continue
