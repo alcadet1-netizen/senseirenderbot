@@ -3,6 +3,7 @@
 """
 
 import asyncio
+from weakref import WeakValueDictionary
 import math
 import random
 import time
@@ -57,7 +58,9 @@ class EconomyService:
         self.emission = EmissionService(mongo_client)
         self.ledger = BankLedger(mongo_client)
         # Locks for simulating distributed locks (since we are single instance)
-        self._locks = {}
+        # Only active/waiting operations retain locks; idle keys must not
+        # grow process memory indefinitely on a small Render instance.
+        self._locks = WeakValueDictionary()
         # We'll use a simple dictionary of asyncio locks
         # In a production distributed system, we'd use something like Redis or MongoDB atomic operations.
         # For now, we use asyncio.Lock per key.
@@ -67,9 +70,11 @@ class EconomyService:
         self._cache_ttl = 10.0  # seconds
 
     def _get_lock(self, key: str) -> asyncio.Lock:
-        if key not in self._locks:
-            self._locks[key] = asyncio.Lock()
-        return self._locks[key]
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[key] = lock
+        return lock
 
     def _get_katana_upgrade_cost(self, katana_length: float) -> float:
         """Получить стоимость апгрейда катаны в зависимости от её длины."""

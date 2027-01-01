@@ -3,7 +3,7 @@ import asyncio
 import copy
 import secrets
 import time
-from collections import defaultdict
+from weakref import WeakValueDictionary
 from datetime import datetime, timezone
 
 import logging
@@ -36,10 +36,19 @@ class DailyPetService:
         self.daily = daily
         self.ledger = BankLedger(mongo)
         self.hedgehog_gridfs = hedgehog_gridfs
-        self._locks = defaultdict(asyncio.Lock)
+        # Only active/waiting operations retain locks; idle users must not
+        # grow process memory indefinitely on a small Render instance.
+        self._locks = WeakValueDictionary()
+
+    def _user_lock(self, user_id) -> asyncio.Lock:
+        lock = self._locks.get(user_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[user_id] = lock
+        return lock
 
     async def claim(self, user_id):
-        async with self._locks[user_id]:
+        async with self._user_lock(user_id):
             day = utc_day()
             user = await self.users.find_one({'id': user_id})
             if not user or user.get('is_banned'):
@@ -217,7 +226,7 @@ class DailyPetService:
         from src.services.bank_ledger import _matched
         from src.services.referral_economy import transaction
 
-        async with self._locks[user_id]:
+        async with self._user_lock(user_id):
             initial = await self.owned(token, user_id)
             if initial.get('paid_order'):
                 from src.services.paid_hedgehog_service import PaidHedgehogService

@@ -6,6 +6,7 @@ from pymongo.errors import DuplicateKeyError
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional, Tuple
 import asyncio
+from weakref import WeakValueDictionary
 
 from src.core.config import settings
 from src.core.constants import (
@@ -40,15 +41,18 @@ class DailyService:
         self.bank = self.db.bank  # Will store {_id: "main", balance: X}
         # Locks for concurrency control - we'll use asyncio.Lock per user for simplicity
         # In production, you might want to use MongoDB transactions or a proper locking mechanism
-        self._user_locks = {}
-        self._lock = asyncio.Lock()  # Lock for managing the _user_locks dict
+        # Only active/waiting operations retain locks; idle users must not
+        # grow process memory indefinitely on a small Render instance.
+        # Get-or-create below has no awaits, so it is atomic in the loop.
+        self._user_locks = WeakValueDictionary()
 
-    async def _get_user_lock(self, user_id: int) -> asyncio.Lock:
+    def _user_lock(self, user_id: int) -> asyncio.Lock:
         """Get or create a lock for a specific user."""
-        async with self._lock:
-            if user_id not in self._user_locks:
-                self._user_locks[user_id] = asyncio.Lock()
-            return self._user_locks[user_id]
+        lock = self._user_locks.get(user_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._user_locks[user_id] = lock
+        return lock
 
     async def claim_daily(
         self,
@@ -58,7 +62,7 @@ class DailyService:
         is_bot: bool = False
     ) -> dict:
         """Получить ежедневный бонус."""
-        user_lock = await self._get_user_lock(user_id)
+        user_lock = self._user_lock(user_id)
 
         async with user_lock:
             # Get or create user
@@ -330,6 +334,6 @@ class DailyService:
                 }}, upsert=True, session=session)
             return result
 
-        lock = await self._get_user_lock(user_id)
+        lock = self._user_lock(user_id)
         async with lock:
             return await transaction(self.mongo_client, settle)

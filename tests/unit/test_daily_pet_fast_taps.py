@@ -54,7 +54,7 @@ async def test_native_burst_admitted_before_deadline_survives_database_wait():
     from tests.unit.test_daily_pet import setup, issue
     db,service,_,_=setup()
     _,token=await issue(service)
-    lock=service._locks[7]
+    lock=service._user_lock(7)
     await lock.acquire()
     tasks=[]
     try:
