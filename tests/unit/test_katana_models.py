@@ -40,7 +40,7 @@ async def test_my_katana_is_read_only_and_displays_profile_model(has_katana):
     with patch('src.bot.handlers.user_commands.send_current_katana', new_callable=AsyncMock) as send:
         await cmd_mykatana(message, container)
     if has_katana:
-        send.assert_awaited_once_with(message, 245.5, position={'rank': 7, 'total': 128, 'length': 245.5}, owner_name='User', animate=True)
+        send.assert_awaited_once_with(message, 245.5, position={'rank': 7, 'total': 128, 'length': 245.5}, owner_name='User', animate=True, container=container)
         message.answer.assert_not_awaited()
     else:
         send.assert_not_awaited()

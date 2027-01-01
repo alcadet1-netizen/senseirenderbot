@@ -79,7 +79,7 @@ async def test_command_uses_rank_length_instead_of_stale_profile():
     with patch('src.bot.handlers.user_commands.send_current_katana',new_callable=AsyncMock) as send:
         await cmd_mykatana(message,container)
     send.assert_awaited_once_with(message,20.2,position={'rank':3,'total':10,'length':20.2},
-                                 owner_name='Player',animate=False)
+                                 owner_name='Player',animate=False,container=container)
 
 
 @pytest.mark.asyncio
@@ -89,6 +89,7 @@ async def test_ranking_failure_still_delivers_card_without_false_rank():
     message = NS(from_user=NS(id=7,username='User',full_name='Player'),answer=AsyncMock())
     service = NS(get_profile=AsyncMock(return_value={'has_katana':True,'katana_length':19.9}),
                  get_katana_position=AsyncMock(side_effect=TimeoutError))
+    container = NS(user_service=service)
     with patch('src.bot.handlers.user_commands.send_current_katana',new_callable=AsyncMock) as send:
-        await cmd_mykatana(message,NS(user_service=service))
-    send.assert_awaited_once_with(message,19.9,position=None,owner_name='Player',animate=True)
+        await cmd_mykatana(message,container)
+    send.assert_awaited_once_with(message,19.9,position=None,owner_name='Player',animate=True,container=container)
