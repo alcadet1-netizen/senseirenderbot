@@ -58,7 +58,7 @@ async def test_picture_uses_saved_filename_and_rejects_missing_or_traversal():
     from src.bot.presenters.daily_hedgehog import picture
     gridfs = ImageStore({'a.jpg': b'first', 'b.png': b'second'})
     container = NS(hedgehog_gridfs=gridfs)
-    photo = await picture(container, '7', 'b.png')
+    photo, _key = await picture(container, '7', 'b.png')
     assert photo.data == b'second'
     for name in ('removed.jpg', '../b.png'):
         with pytest.raises(GameError):

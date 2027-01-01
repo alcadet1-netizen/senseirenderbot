@@ -249,6 +249,7 @@ async def cb_do_upgrade_katana(query: CallbackQuery, callback_data: MenuCb, cont
                 query.message, query.from_user.id,
                 query.from_user.username or query.from_user.full_name,
                 result, animate=container.settings.widget_animations_enabled,
+                container=container,
             )
             return
 

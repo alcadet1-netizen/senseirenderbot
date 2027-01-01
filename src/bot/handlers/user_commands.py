@@ -314,6 +314,7 @@ async def cmd_upkatana(message: Message, container: Container):
                 message, message.from_user.id,
                 message.from_user.username or message.from_user.full_name,
                 result, animate=container.settings.widget_animations_enabled,
+                container=container,
             )
             logger.info("Katana upgrade receipt sent for user %s", message.from_user.id)
             return
@@ -401,6 +402,7 @@ async def cmd_mykatana(message: Message, container: Container) -> None:
             message, length, position=position,
             owner_name=message.from_user.full_name,
             animate=getattr(getattr(container, 'settings', None), 'widget_animations_enabled', True),
+            container=container,
         )
         logger.info(f"✅ Mykatana info sent to {message.from_user.id}")
     except Exception as e:
