@@ -122,13 +122,48 @@ class BackupService:
         return delivered
 
     # -------------------------------------------------------------------- loop
+    @staticmethod
+    def _fresh_wait_seconds(created_at, *, now: datetime | None = None) -> float:
+        """Seconds until the next snapshot is due; 0.0 when one is due now.
+
+        Fail-open: any unusable timestamp means "snapshot now" (the old
+        behaviour), never an exception raised into the loop.
+        """
+        if created_at is None:
+            return 0.0
+        try:
+            moment = created_at
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=timezone.utc)
+            age = ((now or datetime.now(timezone.utc)) - moment).total_seconds()
+        except Exception:
+            return 0.0
+        return min(SNAPSHOT_INTERVAL_SECONDS,
+                   max(0.0, SNAPSHOT_INTERVAL_SECONDS - age))
+
     async def run_daily(self, *, first_delay: float = FIRST_DELAY_SECONDS) -> None:
         """Snapshot now-ish, then once a day — без единого сообщения в ЛС.
 
         Доставка файла админам — только по запросу (``/backupnow``):
         автоспам «💾 Снапшот казны …» в личку убран по требованию.
+
+        После рестартов/деплоев (а на бесплатном инстансе они бывают по
+        несколько раз в сутки) свежий дневной снапшот уже лежит в базе —
+        не пересобираем его тут же, а ждём его 24-часового срока.
         """
         await asyncio.sleep(first_delay)
+        try:
+            latest_doc = await self.latest()
+            wait = self._fresh_wait_seconds(
+                latest_doc.get('created_at') if latest_doc else None)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception('Snapshot freshness check failed; snapshotting now')
+            wait = 0.0
+        if wait > 0:
+            logger.info('Economy snapshot is fresh; next one in %.0f seconds', wait)
+            await asyncio.sleep(wait)
         while True:
             try:
                 await self.snapshot()
